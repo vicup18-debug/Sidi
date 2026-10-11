@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sidi
+          POSTGRES_PASSWORD: sidi
+          POSTGRES_DB: sidi
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sidi" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://sidi:sidi@localhost:5432/sidi
+      NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+      NEXT_PUBLIC_DEMO_SHOPPER_PHONE: "08031234567"
+      ASSET_BASE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Migrate and seed
+        run: pnpm db:migrate && pnpm db:seed
+      - name: API smoke test
+        run: |
+          node apps/api/dist/main.js &
+          for i in $(seq 1 30); do curl -sf localhost:4000/api/v1/health && break; sleep 1; done
+          pnpm test:e2e

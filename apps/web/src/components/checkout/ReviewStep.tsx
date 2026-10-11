@@ -1,0 +1,199 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { AlertCircle, CircleCheck, Clock, Store, Truck, User } from "lucide-react";
+import {
+  DELIVERY_ETA_MINUTES,
+  PICKUP_READY_MINUTES,
+  formatNaira,
+  type PaymentMethod,
+  type SavedAddressDto,
+  type ShopperDto,
+} from "@sidi/shared";
+import { Button, OptionCard, cx } from "@sidi/ui";
+import { ApiError, storeApi } from "@/lib/api";
+import { useCart } from "@/lib/cart";
+import { formatAddress, formatPhone, selectedAddress, useCheckout } from "@/lib/checkout";
+import { useQuote } from "@/lib/useQuote";
+import { OrderSummary } from "./OrderSummary";
+import styles from "./Checkout.module.css";
+
+const PAYMENT_METHODS: { value: PaymentMethod; title: string; description: string }[] = [
+  { value: "card", title: "Card", description: "Pay with your debit or credit card." },
+  {
+    value: "bank_transfer",
+    title: "Bank transfer",
+    description: "Pay into a one-time account number. Confirmed automatically.",
+  },
+  { value: "mobile_money", title: "Mobile money", description: "Pay from your mobile money wallet." },
+];
+
+function withoutId<T extends { id?: string }>({ id: _id, ...rest }: T): Omit<T, "id"> {
+  return rest;
+}
+
+/** "Checkout 2: Review and pay" from the design. */
+export function ReviewStep({
+  shopper,
+  savedAddresses,
+}: {
+  shopper: ShopperDto | null;
+  savedAddresses: SavedAddressDto[];
+}) {
+  const router = useRouter();
+  const cart = useCart();
+  const checkout = useCheckout();
+  const { quote, error: quoteError, loading } = useQuote(checkout, savedAddresses);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const delivery = checkout.fulfillment === "delivery";
+  const address = selectedAddress(checkout, savedAddresses);
+  const ready = cart.ready && checkout.ready;
+  const missingStep = ready && (cart.lines.length === 0 || (delivery && !address));
+
+  // Step 1 isn't complete (e.g. a refresh after the session ended): go back to it.
+  useEffect(() => {
+    if (missingStep && !submitting) router.replace("/checkout");
+  }, [missingStep, submitting, router]);
+
+  if (!ready || missingStep) return null;
+
+  const contactName = shopper?.fullName ?? address?.fullName ?? checkout.contact.fullName;
+  const contactPhone = shopper?.phone ?? address?.phone ?? checkout.contact.phone;
+
+  const pay = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const order = await storeApi.createOrder({
+        fulfillmentType: checkout.fulfillment,
+        lines: cart.lines.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
+        // Only send a code the server accepted, so the order matches the total on screen.
+        couponCode: quote?.coupon?.code,
+        paymentMethod: checkout.paymentMethod,
+        note: checkout.note.trim() || undefined,
+        customer: { fullName: contactName, phone: contactPhone },
+        ...(delivery && address
+          ? address.id
+            ? { addressId: address.id }
+            : { address: { ...withoutId(address), isDefault: checkout.newAddress?.isDefault } }
+          : {}),
+      });
+      if (order.paymentUrl) {
+        window.location.assign(order.paymentUrl);
+        return;
+      }
+      cart.clear();
+      checkout.reset();
+      router.push(`/checkout/done/${order.orderNumber}`);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "We couldn't place your order. Please try again.");
+      setSubmitting(false);
+    }
+  };
+
+  const total = quote?.total ?? cart.totals.total;
+  const blocked = Boolean(quoteError) || (quote?.lines.some((line) => !line.available) ?? false);
+
+  return (
+    <>
+      <div className={styles.form}>
+        <h1 className={styles.heading}>Review and pay</h1>
+
+        <section className={styles.card} aria-labelledby="details-heading">
+          <div className={styles.cardHead}>
+            <h2 id="details-heading" className={styles.cardTitle}>
+              {delivery ? "Delivery details" : "Pickup details"}
+            </h2>
+            <button type="button" className={styles.textLink} onClick={() => router.push("/checkout")}>
+              Edit
+            </button>
+          </div>
+          <div className={styles.detail}>
+            <span className={styles.detailIcon}>
+              {delivery ? <Truck aria-hidden strokeWidth={2} /> : <Store aria-hidden strokeWidth={2} />}
+            </span>
+            <span className={styles.detailText}>
+              <strong>
+                {delivery && address
+                  ? `Delivery to ${address.name || address.label}`
+                  : "Pickup from Sidi and Sons, Abuja"}
+              </strong>
+              {delivery && address && <span>{formatAddress(address)}</span>}
+            </span>
+          </div>
+          <div className={styles.detail}>
+            <span className={styles.detailIcon}>
+              <Clock aria-hidden strokeWidth={2} />
+            </span>
+            <span className={styles.detailText}>
+              <strong>
+                {delivery
+                  ? `Arrives in about ${DELIVERY_ETA_MINUTES.min} to ${DELIVERY_ETA_MINUTES.max} minutes`
+                  : `Ready in about ${PICKUP_READY_MINUTES} minutes`}
+              </strong>
+              <span>{delivery ? "Counted from when your order is packed" : "We'll text you when it's ready"}</span>
+            </span>
+          </div>
+          <div className={styles.detail}>
+            <span className={styles.detailIcon}>
+              <User aria-hidden strokeWidth={2} />
+            </span>
+            <span className={styles.detailText}>
+              <strong>{contactName}</strong>
+              <span>{formatPhone(contactPhone)}</span>
+            </span>
+          </div>
+        </section>
+
+        <section className={styles.card} aria-labelledby="payment-heading">
+          <h2 id="payment-heading" className={styles.cardTitle}>
+            Payment method
+          </h2>
+          <div role="radiogroup" aria-labelledby="payment-heading" style={{ display: "contents" }}>
+            {PAYMENT_METHODS.map((method) => (
+              <OptionCard
+                key={method.value}
+                name="payment"
+                value={method.value}
+                checked={checkout.paymentMethod === method.value}
+                onChange={(value) => checkout.update({ paymentMethod: value as PaymentMethod })}
+                title={method.title}
+                description={method.description}
+              />
+            ))}
+          </div>
+          <p className={cx(styles.note, styles.noteMuted)}>
+            <CircleCheck aria-hidden strokeWidth={2} />
+            Payments are handled by our secure payment partner. We never store your full card details.
+          </p>
+        </section>
+      </div>
+
+      <OrderSummary
+        quote={quote}
+        loading={loading}
+        fulfillment={checkout.fulfillment}
+        onEditCart={cart.open}
+        action={
+          <>
+            {(error || quoteError) && (
+              <p className={cx(styles.note, styles.noteError)} role="alert">
+                <AlertCircle aria-hidden strokeWidth={2} />
+                {error ?? quoteError}
+              </p>
+            )}
+            <Button fullWidth onClick={pay} disabled={submitting || loading || !quote || blocked}>
+              {submitting ? "Placing your order…" : `Pay ${formatNaira(total)}`}
+            </Button>
+          </>
+        }
+        footnote={
+          <p className={cx(styles.fine, styles.center)}>By paying, you agree to our Terms and Refund policy.</p>
+        }
+      />
+    </>
+  );
+}

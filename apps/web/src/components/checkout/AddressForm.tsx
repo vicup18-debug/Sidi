@@ -1,0 +1,220 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { MapPin, X } from "lucide-react";
+import { Button, Checkbox, Chip, PhoneField, SelectField, TextField } from "@sidi/ui";
+import { storeApi } from "@/lib/api";
+import type { NewAddress } from "@/lib/checkout";
+import styles from "./Checkout.module.css";
+
+const LABELS = ["Home", "Work", "Other"] as const;
+const STATE_FOR_CITY: Record<string, string> = { Abuja: "FCT", Kaduna: "Kaduna" };
+const PHONE_PATTERN = /^(\+?234|0)?[789][01]\d{8}$/;
+
+type Errors = Partial<Record<"fullName" | "phone" | "line1" | "area", string>>;
+
+/** "Add a new address" dialog from the design, shown over checkout. */
+export function AddressForm({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial?: Partial<NewAddress>;
+  onSave: (address: NewAddress) => void;
+  onCancel: () => void;
+}) {
+  const [label, setLabel] = useState<string>(initial?.label ?? "Home");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [fullName, setFullName] = useState(initial?.fullName ?? "");
+  const [phone, setPhone] = useState(initial?.phone ?? "");
+  const [line1, setLine1] = useState(initial?.line1 ?? "");
+  const [city, setCity] = useState(initial?.city ?? "Abuja");
+  const [area, setArea] = useState(initial?.area ?? "");
+  const [landmark, setLandmark] = useState(initial?.landmark ?? "");
+  const [isDefault, setIsDefault] = useState(initial?.isDefault ?? false);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(
+    initial?.latitude !== undefined && initial?.longitude !== undefined
+      ? { latitude: initial.latitude, longitude: initial.longitude }
+      : null,
+  );
+  const [locationStatus, setLocationStatus] = useState<string | null>(null);
+  const [areas, setAreas] = useState<{ city: string; areas: string[] }[]>([]);
+  const [errors, setErrors] = useState<Errors>({});
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Read through a ref so a new onCancel from the parent doesn't re-run the setup below.
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+
+  useEffect(() => {
+    storeApi
+      .areas()
+      .then(setAreas)
+      .catch(() => setAreas([]));
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    dialogRef.current?.querySelector<HTMLElement>("button, input")?.focus();
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && cancelRef.current();
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+      previouslyFocused?.focus?.();
+    };
+  }, []);
+
+  const cityAreas = areas.find((entry) => entry.city === city)?.areas ?? [];
+
+  const useLocation = () => {
+    if (!("geolocation" in navigator)) {
+      setLocationStatus("Your browser can't share location. Enter the address below.");
+      return;
+    }
+    setLocationStatus("Finding you…");
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setCoords({ latitude: position.coords.latitude, longitude: position.coords.longitude });
+        setLocationStatus("Location added. Fill in the street and area so the rider can find you.");
+      },
+      () => setLocationStatus("We couldn't get your location. Enter the address below."),
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const next: Errors = {};
+    if (fullName.trim().length < 2) next.fullName = "Enter the name of the person receiving the order.";
+    if (!PHONE_PATTERN.test(phone.replace(/\s/g, ""))) next.phone = "Enter a valid phone number, e.g. 803 123 4567.";
+    if (line1.trim().length < 3) next.line1 = "Enter the house number and street.";
+    if (!area) next.area = "Choose an area.";
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+    onSave({
+      label,
+      name: name.trim() || undefined,
+      fullName: fullName.trim(),
+      phone: phone.replace(/\s/g, ""),
+      line1: line1.trim(),
+      area,
+      city,
+      state: STATE_FOR_CITY[city] ?? city,
+      landmark: landmark.trim() || undefined,
+      latitude: coords?.latitude,
+      longitude: coords?.longitude,
+      isDefault,
+    });
+  };
+
+  return (
+    <div className={styles.overlay} onClick={(event) => event.target === event.currentTarget && onCancel()}>
+      <div ref={dialogRef} className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="address-title">
+        <form onSubmit={submit} noValidate style={{ display: "contents" }}>
+          <div className={styles.modalHead}>
+            <h2 id="address-title" className="t-h3">
+              {initial?.line1 ? "Edit address" : "Add a new address"}
+            </h2>
+            <button type="button" className={styles.close} onClick={onCancel} aria-label="Close">
+              <X aria-hidden strokeWidth={2} />
+            </button>
+          </div>
+
+          <Button variant="tonal" fullWidth icon={<MapPin aria-hidden strokeWidth={2} />} onClick={useLocation}>
+            Use my current location
+          </Button>
+          {locationStatus && (
+            <p className={styles.locationStatus} role="status">
+              {locationStatus}
+            </p>
+          )}
+          <p className={styles.or}>or enter it yourself</p>
+
+          <fieldset className={styles.labelGroup}>
+            <legend>Label this address</legend>
+            <div className={styles.chipRow}>
+              {LABELS.map((option) => (
+                <Chip key={option} selected={label === option} onClick={() => setLabel(option)}>
+                  {option}
+                </Chip>
+              ))}
+            </div>
+          </fieldset>
+
+          <TextField
+            label="Name this address"
+            placeholder="For example: Emi's house, Mum's place"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={80}
+          />
+          <div className={styles.contactRow}>
+            <TextField
+              label="Full name"
+              placeholder="For example: Ada Okafor"
+              autoComplete="name"
+              value={fullName}
+              onChange={(event) => setFullName(event.target.value)}
+              error={errors.fullName}
+            />
+            <PhoneField
+              label="Phone number"
+              placeholder="803 123 4567"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+              error={errors.phone}
+            />
+          </div>
+          <TextField
+            label="Street address"
+            placeholder="House number and street name"
+            autoComplete="street-address"
+            value={line1}
+            onChange={(event) => setLine1(event.target.value)}
+            error={errors.line1}
+          />
+          <div className={styles.contactRow}>
+            <SelectField
+              label="Area"
+              placeholder="Select area"
+              value={area}
+              onChange={(event) => setArea(event.target.value)}
+              options={cityAreas.map((value) => ({ value, label: value }))}
+              error={errors.area}
+            />
+            <SelectField
+              label="City"
+              value={city}
+              onChange={(event) => {
+                setCity(event.target.value);
+                setArea("");
+              }}
+              options={(areas.length ? areas.map((entry) => entry.city) : ["Abuja", "Kaduna"]).map((value) => ({
+                value,
+                label: value,
+              }))}
+            />
+          </div>
+          <TextField
+            label="Nearest landmark (optional)"
+            placeholder="For example: opposite Banex Plaza"
+            value={landmark}
+            onChange={(event) => setLandmark(event.target.value)}
+          />
+          <Checkbox
+            label="Make this my default address"
+            checked={isDefault}
+            onChange={(event) => setIsDefault(event.target.checked)}
+          />
+          <div className={styles.modalFooter}>
+            <Button variant="secondary" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button type="submit">Save address</Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
