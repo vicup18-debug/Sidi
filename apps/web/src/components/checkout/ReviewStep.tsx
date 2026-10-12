@@ -58,7 +58,20 @@ export function ReviewStep({
     if (missingStep && !submitting) router.replace("/checkout");
   }, [missingStep, submitting, router]);
 
-  if (!ready || missingStep) return null;
+  // Back from Paystack: this order is already placed, so show its payment instead of placing it again.
+  const pending = checkout.ready ? checkout.pendingPayment : null;
+  useEffect(() => {
+    if (pending && !submitting) router.replace(`/checkout/callback?reference=${encodeURIComponent(pending.reference)}`);
+  }, [pending, submitting, router]);
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
+
+  if (!ready || missingStep || (pending && !submitting)) return null;
 
   const contactName = shopper?.fullName ?? address?.fullName ?? checkout.contact.fullName;
   const contactPhone = shopper?.phone ?? address?.phone ?? checkout.contact.phone;
@@ -81,10 +94,19 @@ export function ReviewStep({
             : { address: { ...withoutId(address), isDefault: checkout.newAddress?.isDefault } }
           : {}),
       });
+      if (order.paymentReference)
+        checkout.rememberPayment({ reference: order.paymentReference, orderNumber: order.orderNumber });
       if (order.paymentUrl) {
+        // The cart is kept until Paystack confirms, so a cancelled payment loses nothing.
         window.location.assign(order.paymentUrl);
         return;
       }
+      if (order.paymentReference) {
+        // The order is saved but Paystack couldn't be reached: the next page offers "Try again".
+        router.push(`/checkout/callback?reference=${encodeURIComponent(order.paymentReference)}`);
+        return;
+      }
+      // Payments not switched on (no Paystack key): the order waits for payment.
       cart.clear();
       checkout.reset();
       router.push(`/checkout/done/${order.orderNumber}`);
@@ -186,7 +208,7 @@ export function ReviewStep({
               </p>
             )}
             <Button fullWidth onClick={pay} disabled={submitting || loading || !quote || blocked}>
-              {submitting ? "Placing your order…" : `Pay ${formatNaira(total)}`}
+              {submitting ? "Opening secure payment…" : `Pay ${formatNaira(total)}`}
             </Button>
           </>
         }

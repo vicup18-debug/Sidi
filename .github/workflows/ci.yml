@@ -37,8 +37,12 @@ jobs:
       - run: pnpm test
       - name: Migrate and seed
         run: pnpm db:migrate && pnpm db:seed
-      - name: API smoke test
+      - name: API smoke test and payments (against a fake Paystack)
+        env:
+          PAYSTACK_SECRET_KEY: sk_test_fake
+          PAYSTACK_BASE_URL: http://localhost:4010
         run: |
+          node apps/api/test/fake-paystack.mjs &
           node apps/api/dist/main.js &
           for i in $(seq 1 30); do curl -sf localhost:4000/api/v1/health && break; sleep 1; done
           pnpm test:e2e

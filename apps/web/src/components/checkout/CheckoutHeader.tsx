@@ -13,7 +13,12 @@ const STEPS = [
 
 export function CheckoutHeader() {
   const pathname = usePathname();
-  const current = pathname.startsWith("/checkout/review") ? 1 : pathname.startsWith("/checkout/done") ? 2 : 0;
+  const current =
+    pathname.startsWith("/checkout/review") || pathname.startsWith("/checkout/callback")
+      ? 1
+      : pathname.startsWith("/checkout/done")
+        ? 2
+        : 0;
 
   return (
     <header className={styles.header}>

@@ -7,6 +7,7 @@ import {
   inventory,
   orderItems,
   orders,
+  payments,
   productVariants,
   products,
   users,
@@ -44,6 +45,11 @@ export const ordersRelations = relations(orders, ({ one, many }) => ({
   user: one(users, { fields: [orders.userId], references: [users.id] }),
   items: many(orderItems),
   delivery: one(deliveries, { fields: [orders.id], references: [deliveries.orderId] }),
+  payments: many(payments),
+}));
+
+export const paymentsRelations = relations(payments, ({ one }) => ({
+  order: one(orders, { fields: [payments.orderId], references: [orders.id] }),
 }));
 
 export const orderItemsRelations = relations(orderItems, ({ one }) => ({

@@ -74,3 +74,6 @@
     grid-template-columns: 1fr;
   }
 }
+.payNow {
+  align-self: flex-start;
+}

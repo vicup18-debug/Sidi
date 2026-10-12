@@ -172,6 +172,8 @@ export interface TrackedOrderDto extends ActiveOrderDto {
   placedAt: string;
   total: Kobo;
   items: { name: string; quantity: number; lineTotal: Kobo }[];
+  /** Latest payment attempt, for a "Pay now" link while the order awaits payment. */
+  paymentReference: string | null;
 }
 
 /** Tracker step labels for pickup orders (delivery uses DELIVERY_STEPS). */
@@ -184,6 +186,23 @@ export interface OrderDto {
   fulfillmentType: FulfillmentType;
   total: Kobo;
   createdAt: string;
-  /** Where the shopper is sent to pay; null until a payment gateway is connected. */
+  /** Paystack's checkout page. Null when payments aren't switched on, or the page couldn't be opened. */
   paymentUrl: string | null;
+  /** The payment attempt's reference; set whenever payments are switched on, even if opening the page failed. */
+  paymentReference: string | null;
+}
+
+/**
+ * Outcome of a payment attempt as the shopper sees it:
+ * paid (order confirmed), pending (still waiting on the bank), unpaid (not completed, can try again).
+ */
+export type PaymentOutcome = "paid" | "pending" | "unpaid";
+
+export interface PaymentStatusDto {
+  reference: string;
+  orderNumber: string;
+  outcome: PaymentOutcome;
+  total: Kobo;
+  /** False once the order is paid by another attempt, cancelled, or otherwise can't be paid. */
+  canRetry: boolean;
 }

@@ -25,12 +25,28 @@ pnpm dev                                     # web on :3000, API on :4000
 
 Open http://localhost:3000. The seed creates the design's demo shopper, Ada Okafor (0803 123 4567), with two saved addresses, a delivered order (feeds "Buy again") and order SS-1042 on its way.
 
+## Payments (Paystack)
+
+Orders are paid through Paystack. Put a **test** secret key in `apps/api/.env`:
+
+```bash
+PAYSTACK_SECRET_KEY="sk_test_…"
+WEB_URL="http://localhost:3000"
+```
+
+Without a key, orders are saved as awaiting payment and checkout skips the payment page. Pay with Paystack's [test cards](https://paystack.com/docs/payments/test-payments/).
+
+- Flow: `POST /orders` saves the order, opens a Paystack checkout and returns `paymentUrl`. Paystack sends the shopper back to `/checkout/callback`, which asks the API to verify the payment.
+- Webhook: on a deployed API, set `https://<api>/api/v1/payments/paystack/webhook` on the Paystack dashboard (Settings > API Keys & Webhooks). It can't reach `localhost`; the callback check covers local testing.
+- On confirmation (webhook or verify, whichever comes first, exactly once): payment `successful`, order `paid`, stock taken from the branch, coupon use counted, `payment_confirmed` notification queued. Wrong amounts and payments for orders that are no longer awaiting payment go to `audit_logs` for staff.
+- No internet or no keys? `pnpm --filter @sidi/api paystack:fake` runs a fake Paystack on :4010; start the API with `PAYSTACK_SECRET_KEY=sk_test_fake PAYSTACK_BASE_URL=http://localhost:4010`.
+
 ## Checks
 
 ```bash
 pnpm build && pnpm typecheck     # everything compiles
 pnpm test                        # shared pricing tests (figures from the Figma checkout)
-pnpm test:e2e                    # API smoke test; needs the API running on a seeded database
+pnpm test:e2e                    # API and payment tests; needs the seeded API running against the fake Paystack (see CI)
 pnpm format:check
 ```
 

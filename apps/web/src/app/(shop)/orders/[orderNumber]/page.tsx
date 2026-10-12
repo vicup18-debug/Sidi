@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { formatNaira } from "@sidi/shared";
+import { buttonClassName } from "@sidi/ui";
 import { Tracker } from "@/components/orders/Tracker";
 import { ApiError, storeApi } from "@/lib/api";
 import styles from "../orders.module.css";
@@ -37,6 +38,15 @@ export default async function OrderPage({ params }: Props) {
             {order.fulfillmentType === "delivery" ? "Delivery" : "Pickup"}
           </h2>
           <Tracker order={order} />
+          {order.status === "pending_payment" && order.paymentReference && (
+            <Link
+              href={`/checkout/callback?reference=${encodeURIComponent(order.paymentReference)}`}
+              prefetch={false}
+              className={buttonClassName({ variant: "primary", size: "medium", className: styles.payNow })}
+            >
+              Pay {formatNaira(order.total)}
+            </Link>
+          )}
         </section>
         <section className={styles.card} aria-labelledby="items-heading">
           <h2 id="items-heading" className={styles.cardTitle}>

@@ -8,7 +8,8 @@ async function bootstrap() {
   } catch {
     // No .env file: rely on the real environment (production, Docker).
   }
-  const app = await NestFactory.create(AppModule);
+  // rawBody: the Paystack webhook signature is checked against the exact bytes sent.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   app.setGlobalPrefix("api/v1");
   const origins = (process.env.CORS_ORIGINS ?? "http://localhost:3000")
     .split(",")

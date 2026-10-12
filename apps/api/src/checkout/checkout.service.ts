@@ -34,6 +34,7 @@ import {
   users,
 } from "../db/schema";
 import { CatalogService } from "../catalog/catalog.service";
+import { PaymentsService } from "../payments/payments.service";
 import { assetUrl } from "../common/assets";
 import { normalisePhone } from "../common/shopper";
 import { areaCentre, DELIVERY_AREAS } from "./areas";
@@ -60,6 +61,7 @@ export class CheckoutService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly catalog: CatalogService,
+    private readonly payments: PaymentsService,
   ) {}
 
   listAreas(): { city: string; areas: string[] }[] {
@@ -204,7 +206,7 @@ export class CheckoutService {
       throw new UnprocessableEntityException("Choose a delivery address.");
     }
 
-    return this.db.transaction(async (tx) => {
+    const placed = await this.db.transaction(async (tx) => {
       // Guest checkout: the phone number identifies the shopper until SMS login exists.
       await tx
         .insert(users)
@@ -298,18 +300,30 @@ export class CheckoutService {
         .insert(notifications)
         .values({ userId: user.id, orderId: order.id, channel: "sms", eventType: "order_placed" });
 
-      // Stock is reserved and the coupon counted when the payment webhook confirms
-      // payment (see docs/next-steps.md), so abandoned payments don't hold stock.
-      return {
-        id: order.id,
-        orderNumber: order.orderNumber,
-        status: order.status,
-        fulfillmentType: order.fulfillmentType,
-        total: quote.total,
-        createdAt: order.createdAt.toISOString(),
-        paymentUrl: null,
-      };
+      return { order, user, total: quote.total };
     });
+
+    // Opened after the order is committed, so a slow or failed Paystack call never
+    // loses the order. Stock is taken and the coupon counted only once payment is
+    // confirmed (PaymentsService.confirm), so abandoned payments don't hold stock.
+    const { order, user, total } = placed;
+    const payment = await this.payments.start({
+      id: order.id,
+      orderNumber: order.orderNumber,
+      total,
+      paymentMethod: order.paymentMethod,
+      customerEmail: input.customer.email ?? user.email,
+      customerPhone: phone,
+    });
+    return {
+      id: order.id,
+      orderNumber: order.orderNumber,
+      status: order.status,
+      fulfillmentType: order.fulfillmentType,
+      total,
+      createdAt: order.createdAt.toISOString(),
+      ...payment,
+    };
   }
 
   async shopper(phone: string): Promise<ShopperDto | null> {
@@ -392,6 +406,7 @@ export class CheckoutService {
         quantity: item.quantity,
         lineTotal: nairaToKobo(item.lineTotal),
       })),
+      paymentReference: order.status === "pending_payment" ? await this.payments.latestReference(order.id) : null,
     };
   }
 }
@@ -401,6 +416,7 @@ export interface TrackedOrder extends ActiveOrderDto {
   placedAt: string;
   total: number;
   items: { name: string; quantity: number; lineTotal: number }[];
+  paymentReference: string | null;
 }
 
 type OrderWithDelivery = typeof orders.$inferSelect & { delivery: typeof deliveries.$inferSelect | null };
@@ -432,14 +448,14 @@ export function describeActiveOrder(order: OrderWithDelivery, now: Date): Active
     case "pending_payment":
       return {
         ...base,
-        currentStep: 0,
+        currentStep: 1, // "Payment confirmed" is the step in progress
         headline: `Order ${n} is waiting for payment`,
         detail: "Complete payment and we'll start packing.",
       };
     case "paid":
       return {
         ...base,
-        currentStep: 1,
+        currentStep: 2, // paid; packing is in progress
         headline: `Order ${n} is confirmed`,
         detail: "We'll start packing it shortly.",
       };
@@ -451,7 +467,7 @@ export function describeActiveOrder(order: OrderWithDelivery, now: Date): Active
             headline: `Order ${n} is ready for pickup`,
             detail: "Show your order number at the store.",
           }
-        : { ...base, currentStep: 2, headline: `Order ${n} is packed`, detail: "Waiting for a rider to collect it." };
+        : { ...base, currentStep: 3, headline: `Order ${n} is packed`, detail: "Waiting for a rider to collect it." };
     default: {
       const pickedUp = order.delivery?.pickedUpAt ?? order.updatedAt;
       const time = pickedUp

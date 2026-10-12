@@ -4,6 +4,7 @@ import type {
   CreateOrderRequest,
   HomeFeedDto,
   OrderDto,
+  PaymentStatusDto,
   ProductPage,
   ProductSort,
   QuoteDto,
@@ -93,6 +94,11 @@ export const storeApi = {
     }),
   createOrder: (request: CreateOrderRequest & { addressId?: string }) =>
     api<OrderDto>("/orders", { method: "POST", body: JSON.stringify(request) }),
+  payment: (reference: string) => api<PaymentStatusDto>(`/payments/${encodeURIComponent(reference)}`),
+  retryPayment: (reference: string) =>
+    api<{ paymentUrl: string; paymentReference: string }>(`/payments/${encodeURIComponent(reference)}/retry`, {
+      method: "POST",
+    }),
 };
 
 /** Server components: returns null instead of throwing, so one failed section doesn't break the page. */

@@ -4,8 +4,9 @@ import { buttonClassName } from "@sidi/ui";
 import styles from "@/components/checkout/Checkout.module.css";
 
 /**
- * Not in the Figma file. While no payment gateway is connected, orders are
- * created as "awaiting payment" and this page says so plainly.
+ * Not in the Figma file. Only used while payments are switched off (no
+ * PAYSTACK_SECRET_KEY): orders are saved as "awaiting payment". With Paystack on,
+ * shoppers land on /checkout/callback instead.
  */
 export default async function OrderPlacedPage({ params }: { params: Promise<{ orderNumber: string }> }) {
   const { orderNumber } = await params;

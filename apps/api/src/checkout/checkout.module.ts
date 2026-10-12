@@ -1,10 +1,11 @@
 import { Module } from "@nestjs/common";
 import { CatalogModule } from "../catalog/catalog.module";
+import { PaymentsModule } from "../payments/payments.module";
 import { CheckoutController } from "./checkout.controller";
 import { CheckoutService } from "./checkout.service";
 
 @Module({
-  imports: [CatalogModule],
+  imports: [CatalogModule, PaymentsModule],
   controllers: [CheckoutController],
   providers: [CheckoutService],
 })

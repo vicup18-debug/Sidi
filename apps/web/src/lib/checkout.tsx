@@ -17,6 +17,13 @@ export interface CheckoutState {
   paymentMethod: PaymentMethod;
   /** Contact for pickup orders when the shopper isn't known yet. */
   contact: { fullName: string; phone: string };
+  /** An order sent to Paystack and not yet confirmed, so Back from Paystack doesn't place it twice. */
+  pendingPayment: PendingPayment | null;
+}
+
+export interface PendingPayment {
+  reference: string;
+  orderNumber: string;
 }
 
 const INITIAL: CheckoutState = {
@@ -26,6 +33,7 @@ const INITIAL: CheckoutState = {
   note: "",
   paymentMethod: "card",
   contact: { fullName: "", phone: "" },
+  pendingPayment: null,
 };
 
 const STORAGE_KEY = "sidi.checkout.v1";
@@ -33,6 +41,8 @@ const STORAGE_KEY = "sidi.checkout.v1";
 interface CheckoutContextValue extends CheckoutState {
   ready: boolean;
   update: (patch: Partial<CheckoutState>) => void;
+  /** Saved straight to storage, because the page is about to navigate to Paystack. */
+  rememberPayment: (payment: PendingPayment) => void;
   reset: () => void;
 }
 
@@ -55,6 +65,10 @@ export function CheckoutProvider({ children }: { children: ReactNode }) {
       ...state,
       ready,
       update: (patch) => setState((current) => ({ ...current, ...patch })),
+      rememberPayment: (pendingPayment) => {
+        writeStored(STORAGE_KEY, { ...state, pendingPayment }, "session");
+        setState((current) => ({ ...current, pendingPayment }));
+      },
       reset: () => setState(INITIAL),
     }),
     [state, ready],
