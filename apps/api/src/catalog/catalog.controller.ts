@@ -62,6 +62,14 @@ export class CatalogController {
     return this.catalog.listProducts(query);
   }
 
+  @Get("products/:slug")
+  productDetail(
+    @Param("slug") slug: string,
+    @Query(new ZodPipe(branchQuery)) query: z.infer<typeof branchQuery>,
+  ) {
+    return this.catalog.getProductDetail(slug, query.branchId);
+  }
+
   @Get("home")
   async home(
     @Query(new ZodPipe(branchQuery)) query: z.infer<typeof branchQuery>,

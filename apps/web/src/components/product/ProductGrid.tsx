@@ -26,6 +26,7 @@ export function ProductGrid({
         <li key={product.id}>
           <ProductCard
             product={product}
+            href={`/p/${product.slug}`}
             quantity={cart.quantityOf(product.variantId)}
             onAdd={() => cart.add(product)}
             onIncrement={() => cart.increment(product.variantId)}

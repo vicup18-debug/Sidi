@@ -20,6 +20,8 @@ export interface ProductCardProps {
   saved?: boolean;
   onToggleSave?: () => void;
   className?: string;
+  /** When provided, the image + name area becomes a clickable link to the PDP. */
+  href?: string;
 }
 
 export function ProductCard({
@@ -31,13 +33,14 @@ export function ProductCard({
   saved = false,
   onToggleSave,
   className,
+  href,
 }: ProductCardProps) {
   const percentOff = discountPercent(product.price, product.compareAtPrice);
   const onOffer = percentOff !== null && product.inStock;
   const outOfStock = !product.inStock;
 
-  return (
-    <article className={cx(styles.card, outOfStock && styles.outOfStock, className)} aria-label={product.name}>
+  const imageAndDetails = (
+    <>
       <div className={styles.image}>
         {product.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- the UI package stays framework-agnostic
@@ -71,6 +74,18 @@ export function ProductCard({
         <h3 className={styles.name}>{product.name}</h3>
         <p className={styles.unit}>{product.unitLabel}</p>
       </div>
+    </>
+  );
+
+  return (
+    <article className={cx(styles.card, outOfStock && styles.outOfStock, className)} aria-label={product.name}>
+      {href ? (
+        <a href={href} className={styles.cardLink} tabIndex={-1} aria-hidden>
+          {imageAndDetails}
+        </a>
+      ) : (
+        imageAndDetails
+      )}
       <div className={styles.priceRow}>
         <div className={styles.prices}>
           <span className={cx(styles.price, onOffer && styles.offerPrice)}>

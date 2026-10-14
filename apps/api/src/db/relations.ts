@@ -37,12 +37,16 @@ export const productVariantsRelations = relations(productVariants, ({ one, many 
 }));
 
 export const inventoryRelations = relations(inventory, ({ one }) => ({
+  /** Named "variant" for legacy — also exposed as "productVariant" for admin queries. */
   variant: one(productVariants, { fields: [inventory.productVariantId], references: [productVariants.id] }),
+  productVariant: one(productVariants, { fields: [inventory.productVariantId], references: [productVariants.id] }),
   branch: one(branches, { fields: [inventory.branchId], references: [branches.id] }),
 }));
 
 export const ordersRelations = relations(orders, ({ one, many }) => ({
   user: one(users, { fields: [orders.userId], references: [users.id] }),
+  branch: one(branches, { fields: [orders.branchId], references: [branches.id] }),
+  address: one(addresses, { fields: [orders.addressId], references: [addresses.id] }),
   items: many(orderItems),
   delivery: one(deliveries, { fields: [orders.id], references: [deliveries.orderId] }),
   payments: many(payments),

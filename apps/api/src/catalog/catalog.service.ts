@@ -7,9 +7,11 @@ import {
   type CategoryDto,
   type HomeFeedDto,
   type HomeSectionDto,
+  type ProductDetailDto,
   type ProductDto,
   type ProductPage,
   type ProductSort,
+  type ProductVariantDetailDto,
 } from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database, DbOrTx } from "../db/client";
@@ -187,6 +189,59 @@ export class CatalogService {
     });
 
     return { sections };
+  }
+
+  async getProductDetail(slug: string, branchId?: string): Promise<ProductDetailDto> {
+    const branch = await this.resolveBranch(branchId);
+    const product = await this.db.query.products.findFirst({
+      where: and(eq(products.slug, slug), eq(products.isActive, true)),
+      with: {
+        category: { columns: { slug: true, name: true } },
+        variants: {
+          where: eq(productVariants.isActive, true),
+          orderBy: [desc(productVariants.isDefault), asc(productVariants.price)],
+          with: {
+            inventory: { where: eq(inventory.branchId, branch.id), columns: { quantityAvailable: true } },
+          },
+        },
+      },
+    });
+    if (!product) throw new NotFoundException("Product not found");
+
+    const mappedVariants: ProductVariantDetailDto[] = product.variants.map((v) => ({
+      id: v.id,
+      variantName: v.variantName,
+      price: nairaToKobo(v.price),
+      compareAtPrice: v.compareAtPrice ? nairaToKobo(v.compareAtPrice) : null,
+      isDefault: v.isDefault,
+      inStock: (v.inventory[0]?.quantityAvailable ?? 0) > 0,
+    }));
+    const defaultVariant = mappedVariants.find((v) => v.isDefault) ?? mappedVariants[0];
+    if (!defaultVariant) throw new NotFoundException("Product has no active variants");
+
+    // Related: up to 4 in-stock products from the same category, excluding this one
+    const relatedPage = await this.listProducts({
+      branchId: branch.id,
+      category: product.category.slug,
+      inStock: true,
+      limit: 5,
+    });
+    const related = relatedPage.items.filter((p) => p.id !== product.id).slice(0, 4);
+
+    return {
+      id: product.id,
+      slug: product.slug,
+      name: product.name,
+      description: product.description,
+      brand: product.brand,
+      imageUrl: assetUrl(product.imageUrl),
+      categorySlug: product.category.slug,
+      categoryName: product.category.name,
+      soldByWeight: product.soldByWeight,
+      variants: mappedVariants,
+      defaultVariant,
+      related,
+    };
   }
 }
 

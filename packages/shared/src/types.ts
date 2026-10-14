@@ -206,3 +206,28 @@ export interface PaymentStatusDto {
   /** False once the order is paid by another attempt, cancelled, or otherwise can't be paid. */
   canRetry: boolean;
 }
+
+export interface ProductVariantDetailDto {
+  id: string;
+  variantName: string;
+  price: Kobo;
+  compareAtPrice: Kobo | null;
+  isDefault: boolean;
+  inStock: boolean;
+}
+
+export interface ProductDetailDto {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  brand: string | null;
+  imageUrl: string | null;
+  categorySlug: string;
+  categoryName: string;
+  soldByWeight: boolean;
+  variants: ProductVariantDetailDto[];
+  /** The default/first variant for quick-add. */
+  defaultVariant: ProductVariantDetailDto;
+  related: ProductDto[];
+}
