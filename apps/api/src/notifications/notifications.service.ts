@@ -35,7 +35,21 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (process.env.NOTIFICATIONS_WORKER === "off") return;
-    this.timer = setInterval(() => void this.flush(), 5_000);
+    // A database outage (or tables not migrated yet) must not take the whole API down:
+    // log it once, keep trying, and say when it recovers.
+    let failing = false;
+    this.timer = setInterval(() => {
+      this.flush().then(
+        () => {
+          if (failing) this.logger.log("Notifications are being sent again.");
+          failing = false;
+        },
+        (error: unknown) => {
+          if (!failing) this.logger.error(`Can't send notifications: ${describeDbError(error)}`);
+          failing = true;
+        },
+      );
+    }, 5_000);
     this.timer.unref();
   }
 
@@ -177,3 +191,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 @Global()
 @Module({ providers: [NotificationsService], exports: [NotificationsService] })
 export class NotificationsModule {}
+
+/** Drizzle wraps the driver's error; the cause says what actually went wrong. */
+export function describeDbError(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  const message = cause instanceof Error ? cause.message : String(cause);
+  if (/ECONNREFUSED/.test(message)) return "the database isn't running (check Postgres / Docker).";
+  if (/(relation|column) .* does not exist/.test(message)) return `${message}. Run pnpm db:migrate.`;
+  return message;
+}
