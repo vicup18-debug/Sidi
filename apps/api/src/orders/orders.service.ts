@@ -271,6 +271,21 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       .where(and(eq(rolePermissions.role, staff.role), eq(rolePermissions.permission, permission)));
     if (!allowed) throw new ForbiddenException("You don't have permission to do that.");
 
+    const userId = await this.applyStatus(staff.id, orderNumber, input);
+    const [owner] = await this.db.select().from(users).where(eq(users.id, userId));
+    return this.detail(owner!, orderNumber);
+  }
+
+  /**
+   * The order rules every status change goes through, whoever makes it: allowed next steps,
+   * tracker history, rider hand-over, refund and restock on cancel, and the shopper's messages.
+   * Returns the shopper's user id. actorId is null for the admin key (no signed-in staff member).
+   */
+  async applyStatus(
+    actorId: string | null,
+    orderNumber: string,
+    input: { status: OrderStatus; riderId?: string },
+  ): Promise<string> {
     let userId = "";
     await this.db.transaction(async (tx) => {
       const [order] = await tx.select().from(orders).where(eq(orders.orderNumber, orderNumber)).for("update");
@@ -287,12 +302,12 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException("Delivery orders are dispatched, not made ready for pickup.");
       }
       if (input.status === "cancelled") {
-        await this.cancelInside(tx, order, staff.id, "Cancelled by staff");
+        await this.cancelInside(tx, order, actorId, "Cancelled by staff");
         return;
       }
 
       await tx.update(orders).set({ status: input.status }).where(eq(orders.id, order.id));
-      await tx.insert(orderStatusEvents).values({ orderId: order.id, status: input.status, actorUserId: staff.id });
+      await tx.insert(orderStatusEvents).values({ orderId: order.id, status: input.status, actorUserId: actorId });
 
       if (input.status === "dispatched") {
         const riderId = input.riderId ?? (await this.pickRider(tx, order.branchId));
@@ -315,8 +330,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         input.status === "packed" && order.fulfillmentType === "pickup" ? null : (input.status as OrderEvent);
       if (event) await this.notifications.queue(tx, { userId: order.userId, orderId: order.id, event });
     });
-    const [owner] = await this.db.select().from(users).where(eq(users.id, userId));
-    return this.detail(owner!, orderNumber);
+    return userId;
   }
 
   /** Cancels unpaid orders left behind when shoppers abandon payment. */
@@ -342,7 +356,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     return stale.length;
   }
 
-  private async cancelInside(tx: DbOrTx, order: typeof orders.$inferSelect, actorId: string, note: string) {
+  private async cancelInside(tx: DbOrTx, order: typeof orders.$inferSelect, actorId: string | null, note: string) {
     if (order.status === "paid" || order.status === "packed") {
       // Refund first: if Paystack refuses, the order stays as it was.
       await this.payments.refundOrder(tx, order.id);

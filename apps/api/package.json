@@ -12,7 +12,7 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:studio": "drizzle-kit studio",
-    "test:e2e": "bash test/api.e2e.sh && bash test/payments.e2e.sh && bash test/screens.e2e.sh",
+    "test:e2e": "bash test/api.e2e.sh && bash test/payments.e2e.sh && bash test/screens.e2e.sh && bash test/admin.e2e.sh",
     "paystack:fake": "node test/fake-paystack.mjs"
   },
   "dependencies": {

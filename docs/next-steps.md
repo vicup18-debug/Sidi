@@ -14,12 +14,12 @@ What this first build covers and what's left, in a sensible order.
 - Messages: order updates queued and sent by SMS, WhatsApp and email (Termii, Resend), respecting each shopper's switches; written to the API log until keys are set.
 - Unpaid orders cancel themselves after 2 hours. Staff can move orders along through the API (role permissions enforced).
 - Help, delivery and pickup, returns, stores and (placeholder) Terms, Privacy and Refund policy pages for the footer links.
-- Seeded with the design's catalogue, branches and demo shopper. Pricing unit tests and 117 API checks (sign-in, account, orders, payments against a fake Paystack); CI.
+- Seeded with the design's catalogue, branches and demo shopper. Pricing unit tests and 136 API checks (sign-in, account, orders, payments against a fake Paystack); CI.
 
 ## Next, in order
 
 1. **Before launch:** Sidi and Sons' own Paystack account (live keys only on the server) and webhook URL; Pay with Transfer enabled by Paystack; Termii sender ID approved and keys set; Resend domain verified; Google OAuth client; `AUTH_SECRET` and `COOKIE_DOMAIN`; Google's official "G" mark on the sign-in button.
-2. **Admin dashboard** (`apps/admin`): needs designs. The admin sidebar and top bar components are in the Figma design system, but no admin screens were drawn. Catalogue and prices, stock per branch, order queue (packed → dispatched), rider assignment, promotions, refunds for flagged double payments. The API already enforces `role_permissions` on the staff order endpoint.
+2. **Admin dashboard** (`apps/admin`): a first version (orders, stock, catalogue, promotions) is in, built without designs. Still to do: staff sign-in instead of the shared `ADMIN_API_KEY` (the browser can't send that key, so the order page's status button only works while the key is unset in development), price and coupon editing screens, and matching it to designs once drawn. The admin sidebar and top bar components are in the Figma design system, but no admin screens were drawn. Catalogue and prices, stock per branch, order queue (packed → dispatched), rider assignment, promotions, refunds for flagged double payments. The API already enforces `role_permissions` on the staff order endpoint.
 3. **Real data from the client:** catalogue and photos (to S3-compatible storage), branch names, addresses, coordinates and hours, footer contacts, return window, Terms/Privacy/Refund policy text, delivery-fee rule, official logo artwork.
 4. **Mobile designs:** every frame is desktop (1440px). The build is responsive, but phone layouts haven't been designed.
 5. **Geocoding** for typed addresses (area centres are an approximation), delivery time slots, Meilisearch for search once the catalogue is large.

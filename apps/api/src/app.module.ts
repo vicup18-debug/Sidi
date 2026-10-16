@@ -8,6 +8,7 @@ import { CatalogModule } from "./catalog/catalog.module";
 import { CheckoutModule } from "./checkout/checkout.module";
 import { AccountModule } from "./account/account.module";
 import { OrdersModule } from "./orders/orders.module";
+import { AdminModule } from "./admin/admin.module";
 
 @Controller("health")
 class HealthController {
@@ -27,6 +28,7 @@ class HealthController {
     CheckoutModule,
     AccountModule,
     OrdersModule,
+    AdminModule,
   ],
   controllers: [HealthController],
 })

@@ -27,6 +27,7 @@ jobs:
       AUTH_SECRET: ci-only-secret-not-for-production
       SEED_STAFF_EMAIL: manager@sidiandsons.example
       SEED_STAFF_PASSWORD: ci-manager-password
+      ADMIN_API_KEY: ci-admin-key
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

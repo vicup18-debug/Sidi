@@ -11,7 +11,7 @@ async function bootstrap() {
   // rawBody: the Paystack webhook signature is checked against the exact bytes sent.
   const app = await NestFactory.create(AppModule, { rawBody: true });
   app.setGlobalPrefix("api/v1");
-  const origins = (process.env.CORS_ORIGINS ?? "http://localhost:3000")
+  const origins = (process.env.CORS_ORIGINS ?? "http://localhost:3000,http://localhost:3001")
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);

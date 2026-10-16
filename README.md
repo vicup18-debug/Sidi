@@ -20,7 +20,7 @@ cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
 pnpm --filter @sidi/shared build
 pnpm db:migrate && pnpm db:seed              # schema + the catalogue from the design
-pnpm dev                                     # web on :3000, API on :4000
+pnpm dev                                     # web on :3000, admin on :3001, API on :4000
 ```
 
 Open http://localhost:3000. The seed creates the design's demo shopper, Ada Okafor, with two saved addresses, seven saved items, a saved Visa card, order SS-1043 being prepared, SS-1042 on its way with rider Musa, and delivered orders.
@@ -34,7 +34,8 @@ Shoppers sign in with their phone number and a 6-digit SMS code, or with email a
 - **Real messages:** `TERMII_API_KEY` and `TERMII_SENDER_ID` (SMS and WhatsApp, [Termii](https://termii.com)); `RESEND_API_KEY` and `EMAIL_FROM` ([Resend](https://resend.com)).
 - **Google:** create an OAuth web client in Google Cloud Console (authorised JavaScript origin: the storefront address) and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Until then the button says Google sign-in isn't set up.
 - **Production:** set `AUTH_SECRET` to a long random string, and `COOKIE_DOMAIN` (for example `.sidiandsons.com`) so the storefront and API share the sign-in cookie.
-- **Staff:** set `SEED_STAFF_EMAIL` and `SEED_STAFF_PASSWORD` before `pnpm db:seed` to create a store manager, who can move orders along (packed, dispatched to a rider, ready for pickup, delivered, cancelled) with `POST /api/v1/staff/orders/SS-1042/status` until the admin dashboard is designed.
+- **Staff:** set `SEED_STAFF_EMAIL` and `SEED_STAFF_PASSWORD` before `pnpm db:seed` to create a store manager, who can move orders along (packed, dispatched to a rider, ready for pickup, delivered, cancelled) with `POST /api/v1/staff/orders/SS-1042/status` or from the admin app.
+- **Admin app** (http://localhost:3001, `apps/admin`): orders, stock, catalogue and promotions. Not designed in Figma yet. Its API (`/api/v1/admin/*`) is open in development; in production it stays locked until `ADMIN_API_KEY` is set. Status changes there follow the same order rules as staff (tracker history, rider, refund and restock on cancel, shopper messages), and only Paystack can mark an order paid.
 
 ## Payments (Paystack)
 
@@ -57,7 +58,7 @@ Without a key, orders are saved as awaiting payment and checkout skips the payme
 ```bash
 pnpm build && pnpm typecheck     # everything compiles
 pnpm test                        # shared pricing tests (figures from the Figma checkout)
-pnpm test:e2e                    # API, payment and screen tests (117 checks); needs the seeded API running against the fake Paystack (see CI)
+pnpm test:e2e                    # API, payment, screen and admin tests (136 checks); needs the seeded API running against the fake Paystack (see CI)
 pnpm format:check
 ```
 
