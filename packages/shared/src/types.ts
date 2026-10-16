@@ -7,6 +7,21 @@ export interface CategoryDto {
   slug: string;
   name: string;
   imageUrl: string | null;
+  /** Label on the "Shop by category" tile, e.g. "Snacks". */
+  shortName: string;
+  showOnHome: boolean;
+  /** For a subcategory page: its top-level category. */
+  parent: { slug: string; name: string } | null;
+  /** Chips on a category page: the top-level category's subcategories (a subcategory page shows the same row). */
+  subcategories: { slug: string; name: string }[];
+}
+
+/** The fly-out from a sidebar category ("Home: category menu open"). */
+export interface CategoryMenuDto {
+  slug: string;
+  name: string;
+  groups: { name: string; items: { slug: string; name: string }[] }[];
+  promo: { title: string; subtitle: string; imageUrl: string | null; href: string } | null;
 }
 
 export interface ProductDto {
@@ -24,15 +39,58 @@ export interface ProductDto {
   compareAtPrice: Kobo | null;
   soldByWeight: boolean;
   inStock: boolean;
+  brand: string | null;
+}
+
+export interface FacetCount {
+  value: string;
+  label: string;
+  count: number;
 }
 
 export interface ProductPage {
   items: ProductDto[];
   total: number;
   nextCursor: string | null;
+  /** Counts across the whole result: category chips on search ("Fresh food (5)") and the Brand filter. */
+  facets: { categories: FacetCount[]; brands: FacetCount[] };
 }
 
-export type ProductSort = "featured" | "biggest_discount" | "price_asc" | "price_desc";
+export interface VariantDto {
+  id: string;
+  /** Chip label on the product page: "Cool white", "1kg". */
+  optionValue: string | null;
+  unitLabel: string;
+  price: Kobo;
+  compareAtPrice: Kobo | null;
+  inStock: boolean;
+  isDefault: boolean;
+}
+
+export interface ProductDetailDto {
+  product: ProductDto;
+  description: string | null;
+  category: { slug: string; name: string };
+  subcategory: { slug: string; name: string } | null;
+  images: string[];
+  /** "Light colour", "Pack size (approx.)". Null when there is a single variant. */
+  optionLabel: string | null;
+  variants: VariantDto[];
+  keyFeatures: string[];
+  boxLabel: string;
+  boxContents: string[];
+  isPerishable: boolean;
+  related: ProductDto[];
+}
+
+/** The dropdown under the search box while typing. */
+export interface SearchSuggestDto {
+  suggestions: { term: string; offerCount: number }[];
+  categories: { slug: string; name: string; parentName: string | null }[];
+  products: ProductDto[];
+}
+
+export type ProductSort = "relevance" | "featured" | "biggest_discount" | "price_asc" | "price_desc";
 
 export interface HomeSectionDto {
   key: "buy_again" | "deals" | "popular";
@@ -44,6 +102,8 @@ export interface HomeSectionDto {
 
 export interface HomeFeedDto {
   sections: HomeSectionDto[];
+  /** "Shop by category" tiles on the signed-out Home. */
+  categories: CategoryDto[];
 }
 
 export interface BranchDto {
@@ -52,6 +112,19 @@ export interface BranchDto {
   city: string;
   latitude: number | null;
   longitude: number | null;
+}
+
+/** A row in "Choose a branch" (Checkout 1: Pickup). */
+export interface PickupBranchDto {
+  id: string;
+  /** "[Branch name], Wuse 2, Abuja" */
+  label: string;
+  address: string;
+  distanceKm: number | null;
+  /** "Open until 8pm" or "Closed now. Opens 8am" */
+  hoursLabel: string;
+  isOpen: boolean;
+  closest: boolean;
 }
 
 export interface CouponDto {
@@ -66,7 +139,15 @@ export type FulfillmentType = "delivery" | "pickup";
 
 export type PaymentMethod = "card" | "bank_transfer" | "mobile_money";
 
-export type OrderStatus = "pending_payment" | "paid" | "packed" | "dispatched" | "delivered" | "cancelled" | "failed";
+export type OrderStatus =
+  | "pending_payment"
+  | "paid"
+  | "packed"
+  | "ready_for_pickup"
+  | "dispatched"
+  | "delivered"
+  | "cancelled"
+  | "failed";
 
 export interface AddressInput {
   label: string;
@@ -115,6 +196,7 @@ export interface QuoteDto {
 }
 
 export interface CreateOrderRequest extends QuoteRequest {
+  addressId?: string;
   address?: AddressInput;
   note?: string;
   paymentMethod: PaymentMethod;
@@ -126,9 +208,63 @@ export interface ShopperDto {
   fullName: string;
   firstName: string;
   phone: string | null;
+  email: string | null;
   initials: string;
   defaultAddressLabel: string | null;
   defaultAddressArea: string | null;
+  phoneVerified: boolean;
+  hasPassword: boolean;
+  /** No paid orders yet: the SIDI10 first-order offer applies. */
+  isNewCustomer: boolean;
+}
+
+// ---------- Sign in ----------
+
+/** What the sign-in dialog shows next after "Phone number or email". */
+export type AuthStep = "code" | "create_account" | "password" | "no_account";
+
+export interface AuthStepDto {
+  next: AuthStep;
+  /** +234 form, for the next request. */
+  phone?: string;
+  /** "0803 123 4567", as the design shows it. */
+  displayPhone?: string;
+  email?: string;
+  firstName?: string;
+  resendInSeconds?: number;
+  message?: string;
+  /** Development only (AUTH_EXPOSE_CODES): the code, so testers don't need SMS. */
+  devCode?: string;
+}
+
+export interface SignedInDto {
+  shopper: ShopperDto;
+}
+
+// ---------- Account ----------
+
+export interface NotificationPrefsDto {
+  sms: boolean;
+  whatsapp: boolean;
+  email: boolean;
+  deals: boolean;
+}
+
+export interface SavedCardDto {
+  id: string;
+  brand: string;
+  last4: string;
+  expMonth: string;
+  expYear: string;
+  holderName: string;
+  isDefault: boolean;
+}
+
+export interface AccountDto {
+  shopper: ShopperDto;
+  counts: { orders: number; savedItems: number; addresses: number };
+  notifications: NotificationPrefsDto;
+  cards: SavedCardDto[];
 }
 
 export interface SavedAddressDto {
@@ -147,10 +283,10 @@ export interface SavedAddressDto {
   isDefault: boolean;
 }
 
-/** The six steps of the delivery tracker; pickup orders use the first three plus "Ready for pickup". */
+/** The six steps of the delivery tracker (the "Tracker example / Delivery" component). */
 export const DELIVERY_STEPS = [
   "Order placed",
-  "Payment confirmed",
+  "Being prepared",
   "Packed",
   "Handed to rider",
   "On the way",
@@ -168,16 +304,99 @@ export interface ActiveOrderDto {
   totalSteps: number;
 }
 
-export interface TrackedOrderDto extends ActiveOrderDto {
-  placedAt: string;
-  total: Kobo;
-  items: { name: string; quantity: number; lineTotal: Kobo }[];
-  /** Latest payment attempt, for a "Pay now" link while the order awaits payment. */
-  paymentReference: string | null;
+/** Tracker steps for pickup orders (the "Tracker example / Pickup" component). */
+export const PICKUP_STEPS = ["Order placed", "Being prepared", "Packed", "Ready for pickup", "Collected"] as const;
+
+export type StatusTone = "brand" | "warning" | "success" | "error" | "neutral";
+
+export interface TrackerStepDto {
+  label: string;
+  state: "done" | "current" | "upcoming";
+  /** When the step happened (ISO), shown as "Today, 10:02am" or "10:41am". */
+  at: string | null;
+  /** Shown under the current step: "Our team is picking your items". */
+  detail: string | null;
 }
 
-/** Tracker step labels for pickup orders (delivery uses DELIVERY_STEPS). */
-export const PICKUP_STEPS = ["Order placed", "Payment confirmed", "Packed", "Ready for pickup"] as const;
+export type OrderTab = "active" | "delivered" | "cancelled";
+
+export interface OrderSummaryDto {
+  orderNumber: string;
+  status: OrderStatus;
+  /** Badge text: "Being prepared", "On the way", "Delivered", "Collected". */
+  statusLabel: string;
+  statusTone: StatusTone;
+  fulfillmentType: FulfillmentType;
+  placedAt: string;
+  /** When it was delivered or collected, for the Delivered tab. */
+  completedAt: string | null;
+  itemCount: number;
+  productCount: number;
+  total: Kobo;
+  thumbnails: string[];
+}
+
+export interface OrderListDto {
+  tab: OrderTab;
+  counts: Record<OrderTab, number>;
+  orders: OrderSummaryDto[];
+}
+
+export interface OrderItemDto {
+  name: string;
+  productSlug: string | null;
+  variantId: string;
+  imageUrl: string | null;
+  quantity: number;
+  /** "Qty 2", or the pack size for items sold by weight ("Approx. 1kg"). */
+  quantityLabel: string;
+  soldByWeight: boolean;
+  lineTotal: Kobo;
+}
+
+export interface OrderDetailDto {
+  orderNumber: string;
+  /** "Thank you, Ada." */
+  customerFirstName: string;
+  status: OrderStatus;
+  statusLabel: string;
+  statusTone: StatusTone;
+  fulfillmentType: FulfillmentType;
+  placedAt: string;
+  itemCount: number;
+  productCount: number;
+  steps: TrackerStepDto[];
+  /** "Arriving in about 25 minutes", in the card header. */
+  etaLabel: string | null;
+  rider: { name: string; phone: string } | null;
+  /** "Home, 14 Aminu Kano Crescent, Wuse 2" */
+  deliveringTo: string | null;
+  pickupBranch: { label: string; address: string; hoursLabel: string } | null;
+  items: OrderItemDto[];
+  subtotal: Kobo;
+  discount: Kobo;
+  couponCode: string | null;
+  deliveryFee: Kobo;
+  distanceKm: number | null;
+  total: Kobo;
+  /** "Paid by bank transfer", "Paid by Visa ending 4417", or "Awaiting payment". */
+  paymentLabel: string;
+  /** "Visa ending 4417", "bank transfer" (for "₦19,452 by Visa ending 4417"). */
+  paidWith: string | null;
+  paid: boolean;
+  /** For "Pay now" while the order awaits payment. */
+  paymentReference: string | null;
+  weightNote: string | null;
+  canCancel: boolean;
+  /** "This order can no longer be cancelled because the rider has it." */
+  cancelNote: string | null;
+}
+
+export interface ReorderDto {
+  /** Items that are still sold and in stock, ready for the cart. */
+  lines: { product: ProductDto; quantity: number }[];
+  unavailable: string[];
+}
 
 export interface OrderDto {
   id: string;

@@ -1,29 +1,36 @@
 import type { Metadata } from "next";
-import { Truck } from "lucide-react";
-import { ActiveOrderBanner } from "@/components/home/ActiveOrderBanner";
-import { EmptyState } from "@/components/StoreUnavailable";
-import { safely, storeApi } from "@/lib/api";
-import styles from "./orders.module.css";
+import type { OrderTab } from "@sidi/shared";
+import { OrdersView } from "@/components/orders/OrdersView";
+import { SignInPrompt } from "@/components/auth/SignInPrompt";
+import { safely } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
+import styles from "@/components/shelf/Page.module.css";
 
 export const metadata: Metadata = { title: "Orders" };
 
-/**
- * Not in the Figma file yet. Shows the order in progress; the full order history
- * comes with SMS sign-in (it needs a verified shopper, not the demo header).
- */
-export default async function OrdersPage() {
-  const active = await safely(storeApi.activeOrder());
-  return (
-    <div className={styles.page}>
-      <h1 className={styles.title}>Orders</h1>
-      {active?.order ? (
-        <ActiveOrderBanner order={active.order} />
-      ) : (
-        <EmptyState icon={<Truck aria-hidden strokeWidth={2} />} title="No orders in progress">
-          When you place an order, you can follow it here from packing to your door.
-        </EmptyState>
-      )}
-      <p className={styles.meta}>Your full order history will appear here once you sign in with your phone number.</p>
-    </div>
-  );
+const TABS: OrderTab[] = ["active", "delivered", "cancelled"];
+
+/** "Orders: Active tab", "Orders: Delivered tab" and "Empty: orders". */
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const { tab: raw } = await searchParams;
+  const tab: OrderTab = TABS.includes(raw as OrderTab) ? (raw as OrderTab) : "active";
+  const me = await safely(serverApi.me());
+  if (!me?.shopper) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.heading}>
+          <div className={styles.title}>
+            <h1>Orders</h1>
+          </div>
+        </div>
+        <SignInPrompt
+          title="Sign in to see your orders"
+          text="Follow every order from packing to your door, and reorder past shops in one tap."
+          next="/orders"
+        />
+      </div>
+    );
+  }
+  const list = await safely(serverApi.orders(tab));
+  return <OrdersView tab={tab} list={list} />;
 }

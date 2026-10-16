@@ -19,7 +19,7 @@
 .row {
   grid-template-columns: none;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(190px, calc((100% - 4 * var(--space-4)) / 5));
+  grid-auto-columns: minmax(190px, calc((100% - (var(--columns, 5) - 1) * var(--space-4)) / var(--columns, 5)));
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;

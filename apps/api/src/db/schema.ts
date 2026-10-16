@@ -58,9 +58,87 @@ export const users = pgTable("users", {
   passwordHash: varchar("password_hash", { length: 255 }), // DESIGN: optional, shopper login is by SMS code
   role: roleEnum("role").notNull().default("customer"),
   isActive: boolean("is_active").notNull().default(true),
+  googleSubject: varchar("google_subject", { length: 64 }).unique(), // DESIGN: "Continue with Google"
+  phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }), // DESIGN: "Verified" under the phone
+  notifySms: boolean("notify_sms").notNull().default(true), // DESIGN: Account > Notifications
+  notifyWhatsapp: boolean("notify_whatsapp").notNull().default(true),
+  notifyEmail: boolean("notify_email").notNull().default(true),
+  marketingOptIn: boolean("marketing_opt_in").notNull().default(false), // DESIGN: "Send me deals by SMS and WhatsApp"
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+// ========== SIGN-IN ==========
+
+/** Signed-in browsers. Only a SHA-256 of the cookie token is stored. */
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+    userAgent: varchar("user_agent", { length: 255 }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_id_idx").on(t.userId)],
+);
+
+export const codePurposeEnum = pgEnum("code_purpose", ["sign_in", "sign_up", "change_phone"]);
+
+/** One-time SMS codes ("Enter your code"). Only an HMAC of the code is stored. */
+export const verificationCodes = pgTable(
+  "verification_codes",
+  {
+    id: id(),
+    phone: varchar("phone", { length: 20 }).notNull(),
+    purpose: codePurposeEnum("purpose").notNull(),
+    codeHash: varchar("code_hash", { length: 64 }).notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }), // change_phone: who asked
+    payload: jsonb("payload"), // sign_up: name, email, deals opt-in until the code is confirmed
+    attempts: integer("attempts").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("verification_codes_phone_idx").on(t.phone, t.createdAt)],
+);
+
+/** "Send reset link" (Forgot password). Only a SHA-256 of the emailed token is stored. */
+export const passwordResetTokens = pgTable("password_reset_tokens", {
+  id: id(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/** Paystack card authorisations for Account > Saved cards. The card number never reaches us. */
+export const savedCards = pgTable(
+  "saved_cards",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    authorizationCode: varchar("authorization_code", { length: 100 }).notNull(),
+    signature: varchar("signature", { length: 100 }).notNull(), // Paystack's per-card fingerprint
+    brand: varchar("brand", { length: 30 }).notNull(), // visa, mastercard, verve
+    last4: varchar("last4", { length: 4 }).notNull(),
+    expMonth: varchar("exp_month", { length: 2 }).notNull(),
+    expYear: varchar("exp_year", { length: 4 }).notNull(),
+    bank: varchar("bank", { length: 100 }),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [unique("saved_cards_user_signature_key").on(t.userId, t.signature)],
+);
 
 /** Which branches a staff member works in. Replaces a single users.branch_id. */
 export const userBranchAssignments = pgTable(
@@ -107,6 +185,7 @@ export const addresses = pgTable(
     latitude: coordinate("latitude"),
     longitude: coordinate("longitude"),
     isDefault: boolean("is_default").notNull().default(false),
+    archivedAt: timestamp("archived_at", { withTimezone: true }), // DESIGN: "Delete" keeps past orders' address
     createdAt: createdAt(),
   },
   (t) => [index("addresses_user_id_idx").on(t.userId)],
@@ -118,7 +197,12 @@ export const branches = pgTable("branches", {
   id: id(),
   name: varchar("name", { length: 150 }).notNull(),
   address: varchar("address", { length: 255 }).notNull(),
+  area: varchar("area", { length: 100 }), // DESIGN: "[Branch name], Wuse 2, Abuja"
   city: varchar("city", { length: 100 }).notNull(),
+  opensAt: varchar("opens_at", { length: 5 }).notNull().default("08:00"), // DESIGN: "Open until 8pm", HH:MM Lagos time
+  closesAt: varchar("closes_at", { length: 5 }).notNull().default("20:00"),
+  offersPickup: boolean("offers_pickup").notNull().default(true), // DESIGN: Checkout 1: Pickup branch list
+  offersDelivery: boolean("offers_delivery").notNull().default(false), // the store deliveries leave from
   latitude: coordinate("latitude"),
   longitude: coordinate("longitude"),
   isActive: boolean("is_active").notNull().default(true),
@@ -135,6 +219,13 @@ export const categories = pgTable("categories", {
   imageUrl: varchar("image_url", { length: 500 }), // DESIGN: round thumbnail in the sidebar
   sortOrder: integer("sort_order").notNull().default(0), // DESIGN: sidebar order
   isActive: boolean("is_active").notNull().default(true),
+  shortName: varchar("short_name", { length: 40 }), // DESIGN: "Shop by category" tile label ("Snacks")
+  showOnHome: boolean("show_on_home").notNull().default(false), // DESIGN: in the "Shop by category" row
+  // DESIGN: the strip at the bottom of the category menu ("Mugs and tableware from ₦3,500")
+  menuPromoTitle: varchar("menu_promo_title", { length: 120 }),
+  menuPromoSubtitle: varchar("menu_promo_subtitle", { length: 120 }),
+  menuPromoImageUrl: varchar("menu_promo_image_url", { length: 500 }),
+  menuPromoHref: varchar("menu_promo_href", { length: 255 }),
 });
 
 export const products = pgTable(
@@ -152,11 +243,31 @@ export const products = pgTable(
     imageUrl: varchar("image_url", { length: 500 }),
     soldByWeight: boolean("sold_by_weight").notNull().default(false), // DESIGN: priced at packing
     popularity: integer("popularity").notNull().default(0), // DESIGN: "Popular this week" ordering
+    optionLabel: varchar("option_label", { length: 60 }), // DESIGN: product page "Light colour", "Pack size (approx.)"
+    keyFeatures: jsonb("key_features").$type<string[]>(), // DESIGN: Specifications > Key features
+    boxLabel: varchar("box_label", { length: 60 }), // DESIGN: "What is in the box" / "In the pack"
+    boxContents: jsonb("box_contents").$type<string[]>(),
+    isPerishable: boolean("is_perishable").notNull().default(false), // DESIGN: which returns note to show
+    dealRank: integer("deal_rank"), // DESIGN: order in Home's "Deals this week" row; null = not featured there
     isActive: boolean("is_active").notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [index("products_category_id_idx").on(t.categoryId)],
+);
+
+/** DESIGN: the product page gallery (main photo plus thumbnails). products.image_url stays the card photo. */
+export const productImages = pgTable(
+  "product_images",
+  {
+    id: id(),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    url: varchar("url", { length: 500 }).notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("product_images_product_id_idx").on(t.productId)],
 );
 
 /** Sellable units of a product (e.g. "1kg bag", "500ml bottle"). */
@@ -168,10 +279,12 @@ export const productVariants = pgTable(
       .notNull()
       .references(() => products.id, { onDelete: "cascade" }),
     variantName: varchar("variant_name", { length: 100 }).notNull(), // shown under the name: "Pack of 4"
+    optionValue: varchar("option_value", { length: 60 }), // DESIGN: product page chip, "Cool white", "1kg"
     sku: varchar("sku", { length: 60 }).notNull().unique(),
     price: money("price").notNull(),
     compareAtPrice: money("compare_at_price"), // DESIGN: struck-through "was" price on offers
     isDefault: boolean("is_default").notNull().default(false), // DESIGN: the variant a card's quick-add uses
+    position: integer("position").notNull().default(0), // DESIGN: order of the option chips ("500g", "1kg", "2kg")
     isActive: boolean("is_active").notNull().default(true),
   },
   (t) => [index("product_variants_product_id_idx").on(t.productId)],
@@ -264,6 +377,7 @@ export const orderStatusEnum = pgEnum("order_status", [
   "pending_payment",
   "paid",
   "packed",
+  "ready_for_pickup", // DESIGN: pickup tracker "Ready for pickup"
   "dispatched",
   "delivered",
   "cancelled",
@@ -310,6 +424,7 @@ export const orderItems = pgTable("order_items", {
     .notNull()
     .references(() => productVariants.id),
   productNameSnapshot: varchar("product_name_snapshot", { length: 200 }).notNull(), // name at order time
+  position: integer("position").notNull().default(0), // DESIGN: items listed in the order they were added
   quantity: integer("quantity").notNull(),
   unitPrice: money("unit_price").notNull(),
   lineTotal: money("line_total").notNull(),
@@ -329,8 +444,28 @@ export const payments = pgTable("payments", {
   amount: money("amount").notNull(),
   status: paymentStatusEnum("status").notNull().default("initiated"),
   paidAt: timestamp("paid_at", { withTimezone: true }),
+  channel: varchar("channel", { length: 30 }), // DESIGN: "Paid by bank transfer"
+  cardBrand: varchar("card_brand", { length: 30 }), // DESIGN: "by Visa ending 4417"
+  cardLast4: varchar("card_last4", { length: 4 }),
+  refundedAt: timestamp("refunded_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
+
+/** DESIGN: the time under each tracker step ("Packed 10:41am"). One row per status change. */
+export const orderStatusEvents = pgTable(
+  "order_status_events",
+  {
+    id: id(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    status: orderStatusEnum("status").notNull(),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    note: varchar("note", { length: 255 }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("order_status_events_order_id_idx").on(t.orderId)],
+);
 
 // ========== DELIVERY / RIDERS ==========
 
@@ -377,8 +512,26 @@ export const notifications = pgTable("notifications", {
   orderId: uuid("order_id").references(() => orders.id),
   channel: varchar("channel", { length: 20 }).notNull(), // sms, email, whatsapp
   eventType: varchar("event_type", { length: 50 }).notNull(), // order_placed, payment_confirmed, dispatched, delivered
-  status: varchar("status", { length: 20 }).notNull().default("pending"),
+  status: varchar("status", { length: 20 }).notNull().default("pending"), // pending, sent, failed, skipped
+  attempts: integer("attempts").notNull().default(0),
+  lastError: varchar("last_error", { length: 255 }),
   sentAt: timestamp("sent_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+// ========== SEARCH ==========
+
+/** DESIGN: "Popular searches" chips on the no-results screen; managed by staff. */
+export const popularSearches = pgTable("popular_searches", {
+  term: varchar("term", { length: 60 }).primaryKey(),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+/** What shoppers search for, so staff can see gaps in the range (searches with no results). */
+export const searchLogs = pgTable("search_logs", {
+  id: id(),
+  query: varchar("query", { length: 120 }).notNull(),
+  resultCount: integer("result_count").notNull(),
   createdAt: createdAt(),
 });
 

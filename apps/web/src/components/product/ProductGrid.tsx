@@ -32,6 +32,8 @@ export function ProductGrid({
             onDecrement={() => cart.decrement(product.variantId)}
             saved={saved.isSaved(product.id)}
             onToggleSave={() => saved.toggle(product.id)}
+            href={`/p/${product.slug}`}
+            linkAs={Link}
           />
         </li>
       ))}
@@ -50,15 +52,22 @@ export function ProductSection({
   linkLabel,
   linkHref,
   products,
+  columns = 5,
 }: {
   title: string;
   linkLabel?: string;
   linkHref?: string;
   products: ProductDto[];
+  /** Cards across the row: five on Home, six on the wider product page. */
+  columns?: number;
 }) {
   const headingId = `section-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
-    <section className={styles.section} aria-labelledby={headingId}>
+    <section
+      className={styles.section}
+      aria-labelledby={headingId}
+      style={{ "--columns": columns } as React.CSSProperties}
+    >
       <div className={styles.sectionHeader}>
         <h2 id={headingId} className={styles.sectionTitle}>
           {title}

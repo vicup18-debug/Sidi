@@ -1,8 +1,11 @@
 import { ActiveOrderBanner } from "@/components/home/ActiveOrderBanner";
+import { CategoryTiles } from "@/components/home/CategoryTiles";
 import { PromoTiles } from "@/components/home/PromoTiles";
+import { Welcome } from "@/components/home/Welcome";
 import { ProductSection } from "@/components/product/ProductGrid";
 import { StoreUnavailable } from "@/components/StoreUnavailable";
-import { safely, storeApi } from "@/lib/api";
+import { safely } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 import styles from "@/components/home/Home.module.css";
 
 function greetingFor(date: Date): string {
@@ -14,42 +17,51 @@ function greetingFor(date: Date): string {
   return "Good evening";
 }
 
+/** Home, signed in ("Home") and signed out ("Home (signed out)"). */
 export default async function HomePage() {
   const [feed, me, active] = await Promise.all([
-    safely(storeApi.home()),
-    safely(storeApi.me()),
-    safely(storeApi.activeOrder()),
+    safely(serverApi.home()),
+    safely(serverApi.me()),
+    safely(serverApi.activeOrder()),
   ]);
-  const name = me?.shopper?.firstName;
+  const shopper = me?.shopper ?? null;
+  const sections = feed?.sections.filter((section) => section.products.length > 0) ?? [];
 
-  return (
+  const content = (
     <>
-      <div className={styles.greeting}>
-        <h1 className={styles.greetingTitle}>
-          {greetingFor(new Date())}
-          {name ? `, ${name}` : ""}
-        </h1>
-        <p className={styles.greetingSub}>Everything you need, under one roof.</p>
-      </div>
-
-      {active?.order && <ActiveOrderBanner order={active.order} />}
-      <PromoTiles />
+      {shopper ? (
+        <>
+          <div className={styles.greeting}>
+            <h1 className={styles.greetingTitle}>
+              {greetingFor(new Date())}, {shopper.firstName}
+            </h1>
+            <p className={styles.greetingSub}>Everything you need, under one roof.</p>
+          </div>
+          {active?.order && <ActiveOrderBanner order={active.order} />}
+          <PromoTiles />
+        </>
+      ) : (
+        <>
+          <Welcome />
+          {feed && <CategoryTiles categories={feed.categories} />}
+        </>
+      )}
 
       {feed ? (
-        feed.sections
-          .filter((section) => section.products.length > 0)
-          .map((section) => (
-            <ProductSection
-              key={section.key}
-              title={section.title}
-              linkLabel={section.linkLabel}
-              linkHref={section.linkHref}
-              products={section.products}
-            />
-          ))
+        sections.map((section) => (
+          <ProductSection
+            key={section.key}
+            title={section.title}
+            linkLabel={section.linkLabel}
+            linkHref={section.linkHref}
+            products={section.products}
+          />
+        ))
       ) : (
         <StoreUnavailable />
       )}
     </>
   );
+  // The signed-out Home is spaced a little wider than the signed-in one (28px top, 36px between sections).
+  return shopper ? content : <div className={styles.signedOut}>{content}</div>;
 }

@@ -1,24 +1,32 @@
 import type { ReactNode } from "react";
 import { CloudOff } from "lucide-react";
+import { cx } from "@sidi/ui";
 import styles from "./EmptyState.module.css";
 
+/** The "Empty state" block from the design: icon disc, title, a line of help and up to two buttons. */
 export function EmptyState({
   icon,
   title,
   children,
   action,
+  compact = false,
+  extra,
 }: {
   icon: ReactNode;
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  compact?: boolean;
+  /** Below the buttons, e.g. "Popular searches" on no results. */
+  extra?: ReactNode;
 }) {
   return (
-    <div className={styles.empty}>
+    <div className={cx(styles.empty, compact && styles.compact)}>
       <span className={styles.icon}>{icon}</span>
       <h2 className={styles.title}>{title}</h2>
       {children && <p className={styles.text}>{children}</p>}
-      {action}
+      {action && <div className={styles.actions}>{action}</div>}
+      {extra}
     </div>
   );
 }

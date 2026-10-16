@@ -82,11 +82,12 @@ export function ReviewStep({
     try {
       const order = await storeApi.createOrder({
         fulfillmentType: checkout.fulfillment,
+        branchId: delivery ? undefined : checkout.pickupBranch?.id,
         lines: cart.lines.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
         // Only send a code the server accepted, so the order matches the total on screen.
         couponCode: quote?.coupon?.code,
         paymentMethod: checkout.paymentMethod,
-        note: checkout.note.trim() || undefined,
+        note: delivery ? checkout.note.trim() || undefined : undefined,
         customer: { fullName: contactName, phone: contactPhone },
         ...(delivery && address
           ? address.id
@@ -109,7 +110,7 @@ export function ReviewStep({
       // Payments not switched on (no Paystack key): the order waits for payment.
       cart.clear();
       checkout.reset();
-      router.push(`/checkout/done/${order.orderNumber}`);
+      router.push(shopper ? `/order-confirmed?order=${order.orderNumber}` : `/checkout/done/${order.orderNumber}`);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "We couldn't place your order. Please try again.");
       setSubmitting(false);
@@ -141,7 +142,7 @@ export function ReviewStep({
               <strong>
                 {delivery && address
                   ? `Delivery to ${address.name || address.label}`
-                  : "Pickup from Sidi and Sons, Abuja"}
+                  : `Pickup from ${checkout.pickupBranch?.label ?? "Sidi and Sons"}`}
               </strong>
               {delivery && address && <span>{formatAddress(address)}</span>}
             </span>

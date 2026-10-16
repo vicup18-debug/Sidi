@@ -9,17 +9,21 @@ What this first build covers and what's left, in a sensible order.
 - Checkout: delivery or pickup, saved addresses, add-address form (with "Use my current location"), distance-based delivery fee, delivery note, review and pay with card/transfer/mobile money, order confirmation.
 - API: catalogue, home feed, quotes, coupons (min order, first order, limits, dates), order creation with server-side re-pricing and stock checks, active order and tracking.
 - Payments with Paystack: checkout page per payment method, return page (paid, waiting for bank, try again), signed webhook, server-side verify, stock and coupon use taken once on payment, "Pay now" on unpaid orders. Tested against a fake Paystack (`apps/api/test/`).
-- Seeded with the design's catalogue and demo shopper. Pricing unit tests and an API smoke test; CI.
+- All 30 shopper screens from the design (list in `docs/design/README.md`): signed-out Home, category fly-out, search suggestions, search results with category counts and a Brand filter, no results, product pages (options, gallery, specifications, delivery and returns), added-to-cart pop-up, cart page, pickup branch chooser, edit/delete address, order confirmed, orders tabs, order tracking (step times, rider, reorder, help, cancel with refund), account (details, change number with a code, password, addresses, saved cards, notification switches), the five sign-in dialogs and every empty state.
+- Sign-in: phone + SMS code, email + password, Google, password reset, 30-day sessions; guest orders join the account once the shopper signs in with that number. Saved items move into the account on sign-in.
+- Messages: order updates queued and sent by SMS, WhatsApp and email (Termii, Resend), respecting each shopper's switches; written to the API log until keys are set.
+- Unpaid orders cancel themselves after 2 hours. Staff can move orders along through the API (role permissions enforced).
+- Help, delivery and pickup, returns, stores and (placeholder) Terms, Privacy and Refund policy pages for the footer links.
+- Seeded with the design's catalogue, branches and demo shopper. Pricing unit tests and 117 API checks (sign-in, account, orders, payments against a fake Paystack); CI.
 
 ## Next, in order
 
-1. **Payments, before launch:** switch to Sidi and Sons' own Paystack account (live keys only on the server), set the webhook URL on the dashboard, ask Paystack to enable Pay with Transfer, and cancel orders left unpaid (e.g. after 2 hours). Refunds for flagged double payments are manual until the admin dashboard exists.
-2. **SMS sign-in (Termii).** Phone + one-time code, JWT session. Then remove `x-shopper-phone` / `NEXT_PUBLIC_DEMO_SHOPPER_PHONE`, move saved items to the `saved_items` table, and add order history to `/orders`.
-3. **Notifications.** Send the queued `notifications` rows (order placed, paid, dispatched, delivered) by SMS/WhatsApp.
-4. **Admin dashboard** (`apps/admin`), with the admin sidebar and top bar already in the Figma design system: catalogue and prices, stock per branch, order queue (packed → dispatched), rider assignment, promotions. Enforce `role_permissions` in the API.
-5. **Real data from the client:** catalogue and photos (to S3-compatible storage), branch addresses and coordinates, store hours, footer contacts, delivery-fee rule, official logo artwork.
-6. **Geocoding** for typed addresses (area centres are an approximation), delivery time slots, product detail page, Meilisearch for search.
-7. **Deploy:** Dockerfiles for web and API, staging environment, Sentry.
+1. **Before launch:** Sidi and Sons' own Paystack account (live keys only on the server) and webhook URL; Pay with Transfer enabled by Paystack; Termii sender ID approved and keys set; Resend domain verified; Google OAuth client; `AUTH_SECRET` and `COOKIE_DOMAIN`; Google's official "G" mark on the sign-in button.
+2. **Admin dashboard** (`apps/admin`): needs designs. The admin sidebar and top bar components are in the Figma design system, but no admin screens were drawn. Catalogue and prices, stock per branch, order queue (packed → dispatched), rider assignment, promotions, refunds for flagged double payments. The API already enforces `role_permissions` on the staff order endpoint.
+3. **Real data from the client:** catalogue and photos (to S3-compatible storage), branch names, addresses, coordinates and hours, footer contacts, return window, Terms/Privacy/Refund policy text, delivery-fee rule, official logo artwork.
+4. **Mobile designs:** every frame is desktop (1440px). The build is responsive, but phone layouts haven't been designed.
+5. **Geocoding** for typed addresses (area centres are an approximation), delivery time slots, Meilisearch for search once the catalogue is large.
+6. **Deploy:** Dockerfiles for web and API, staging environment, Sentry.
 
 ## Open questions for the client
 
@@ -28,3 +32,5 @@ What this first build covers and what's left, in a sensible order.
 - Delivery fee rule (placeholder: ₦600 + ₦150/km, rounded to ₦100) and maximum distance (placeholder: 25km).
 - Should SIDI10 really be first-order only, as the cart copy says?
 - In-house riders or a third-party logistics partner?
+- The sign-in design includes email + password and Google as well as phone codes. All three are built; does the client want all three?
+- The Figma page "Sidi & Sons" was removed from the file in October 2026. Where is the current version?

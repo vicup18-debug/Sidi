@@ -1,17 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Plus, ShoppingCart, Store, Truck } from "lucide-react";
+import { AlertCircle, Clock, Plus, ShoppingCart, Truck } from "lucide-react";
 import {
   DELIVERY_ETA_MINUTES,
   PICKUP_READY_MINUTES,
   formatNaira,
+  type PickupBranchDto,
   type SavedAddressDto,
   type ShopperDto,
 } from "@sidi/shared";
 import { Button, OptionCard, PhoneField, TextField, buttonClassName, cx } from "@sidi/ui";
+import { storeApi } from "@/lib/api";
 import { useCart } from "@/lib/cart";
 import { formatAddress, formatPhone, useCheckout, type NewAddress } from "@/lib/checkout";
 import { useQuote } from "@/lib/useQuote";
@@ -34,9 +36,48 @@ export function DeliveryStep({
   const cart = useCart();
   const checkout = useCheckout();
   const { quote, error, loading } = useQuote(checkout, savedAddresses);
-  const [editing, setEditing] = useState<Partial<NewAddress> | null>(null);
+  // The address being added or edited: a saved one has its id (edits go to the account).
+  const [editing, setEditing] = useState<{ id?: string; values: Partial<NewAddress> } | null>(null);
   const [showErrors, setShowErrors] = useState(false);
-  const { update, ready, addressChoice } = checkout;
+  const [branches, setBranches] = useState<PickupBranchDto[] | null>(null);
+  const lastDeliveryFee = useRef<number | null>(null);
+  const [waitingToContinue, setWaitingToContinue] = useState(false);
+  const { update, ready, addressChoice, fulfillment, newAddress, pickupBranch } = checkout;
+
+  // "Choose a branch": nearest first from the chosen address; the closest is picked to start with.
+  const fromKey =
+    addressChoice && addressChoice !== "new"
+      ? `id:${addressChoice}`
+      : newAddress?.latitude !== undefined && newAddress?.longitude !== undefined
+        ? `at:${newAddress.latitude},${newAddress.longitude}`
+        : "";
+  useEffect(() => {
+    if (!ready || fulfillment !== "pickup") return;
+    let cancelled = false;
+    const from = fromKey.startsWith("id:")
+      ? { addressId: fromKey.slice(3) }
+      : fromKey.startsWith("at:")
+        ? (() => {
+            const [latitude, longitude] = fromKey.slice(3).split(",").map(Number);
+            return { latitude, longitude };
+          })()
+        : {};
+    storeApi
+      .pickupBranches(from)
+      .then((list) => {
+        if (cancelled) return;
+        setBranches(list);
+        if (!list.some((branch) => branch.id === pickupBranch?.id)) {
+          const pick = list.find((branch) => branch.closest) ?? list[0];
+          if (pick) update({ pickupBranch: { id: pick.id, label: pick.label } });
+        }
+      })
+      .catch(() => !cancelled && setBranches([]));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when where we measure from changes
+  }, [ready, fulfillment, fromKey]);
 
   // Preselect the shopper's default address the first time they arrive.
   useEffect(() => {
@@ -46,6 +87,41 @@ export function DeliveryStep({
   }, [ready, addressChoice, savedAddresses, update]);
 
   const closeForm = useCallback(() => setEditing(null), []);
+
+  const saveAddress = async (address: NewAddress) => {
+    if (editing?.id) {
+      await storeApi.updateAddress(editing.id, address);
+      update({ addressChoice: editing.id });
+      router.refresh();
+    } else if (shopper) {
+      // Signed in: new addresses go straight into the account.
+      const saved = await storeApi.addAddress(address);
+      update({ addressChoice: saved.id, newAddress: null });
+      router.refresh();
+    } else {
+      update({ newAddress: address, addressChoice: "new" });
+    }
+    setEditing(null);
+  };
+
+  const deleteAddress = async () => {
+    if (editing?.id) {
+      await storeApi.deleteAddress(editing.id);
+      if (addressChoice === editing.id) update({ addressChoice: null });
+      router.refresh();
+    } else {
+      update({ newAddress: null, addressChoice: null });
+    }
+    setEditing(null);
+  };
+
+  // "Continue to payment" pressed while the order was still being priced.
+  useEffect(() => {
+    if (!waitingToContinue || loading) return;
+    setWaitingToContinue(false);
+    const button = document.getElementById("continue-to-payment");
+    button?.click();
+  }, [waitingToContinue, loading]);
 
   if (!cart.ready || !checkout.ready) return null;
   if (cart.lines.length === 0) {
@@ -87,14 +163,21 @@ export function DeliveryStep({
           : error;
 
   const continueToPayment = () => {
-    if (blocker || loading || !quote) {
+    if (loading || (!quote && !error)) {
+      // Still pricing the order: carry on as soon as the quote is in.
+      setWaitingToContinue(true);
+      return;
+    }
+    if (blocker || !quote) {
       setShowErrors(true);
       return;
     }
     router.push("/checkout/review");
   };
 
-  const deliveryMeta = quote?.distanceKm != null && delivery ? formatNaira(quote.deliveryFee) : "By distance";
+  // Keep showing the delivery fee on the Delivery card after switching to pickup.
+  if (quote?.distanceKm != null && delivery) lastDeliveryFee.current = quote.deliveryFee;
+  const deliveryMeta = lastDeliveryFee.current !== null ? formatNaira(lastDeliveryFee.current) : "By distance";
 
   return (
     <>
@@ -118,7 +201,7 @@ export function DeliveryStep({
               checked={!delivery}
               onChange={() => update({ fulfillment: "pickup" })}
               title="Pickup"
-              description={`Collect it from the store. Ready in about ${PICKUP_READY_MINUTES} minutes.`}
+              description={`Collect it from a Sidi & Sons branch. Ready in about ${PICKUP_READY_MINUTES} minutes.`}
               meta="Free"
             />
           </div>
@@ -143,16 +226,20 @@ export function DeliveryStep({
                   metaLabel={`Edit ${address.name ?? address.label} address`}
                   onMetaClick={() =>
                     setEditing({
-                      label: address.label,
-                      name: address.name ?? undefined,
-                      fullName: address.fullName,
-                      phone: formatPhone(address.phone).replace(/^0/, ""),
-                      line1: address.line1,
-                      area: address.area ?? "",
-                      city: address.city,
-                      landmark: address.landmark ?? undefined,
-                      latitude: address.latitude ?? undefined,
-                      longitude: address.longitude ?? undefined,
+                      id: address.id,
+                      values: {
+                        label: address.label,
+                        name: address.name ?? undefined,
+                        fullName: address.fullName,
+                        phone: formatPhone(address.phone).replace(/^0/, ""),
+                        line1: address.line1,
+                        area: address.area ?? "",
+                        city: address.city,
+                        landmark: address.landmark ?? undefined,
+                        latitude: address.latitude ?? undefined,
+                        longitude: address.longitude ?? undefined,
+                        isDefault: address.isDefault,
+                      },
                     })
                   }
                 />
@@ -167,11 +254,15 @@ export function DeliveryStep({
                   description={`${formatAddress(checkout.newAddress)}. ${formatPhone(checkout.newAddress.phone)}`}
                   meta="Edit"
                   metaLabel="Edit new address"
-                  onMetaClick={() => setEditing(checkout.newAddress)}
+                  onMetaClick={() => setEditing({ values: checkout.newAddress ?? {} })}
                 />
               )}
             </div>
-            <button type="button" className={cx(styles.textLink, styles.addLink)} onClick={() => setEditing({})}>
+            <button
+              type="button"
+              className={cx(styles.textLink, styles.addLink)}
+              onClick={() => setEditing({ values: {} })}
+            >
               <Plus aria-hidden strokeWidth={2.25} />
               Add a new address
             </button>
@@ -186,14 +277,35 @@ export function DeliveryStep({
         ) : (
           <section className={styles.card} aria-labelledby="pickup-heading">
             <h2 id="pickup-heading" className={styles.cardTitle}>
-              Pickup
+              Choose a branch
             </h2>
+            <div role="radiogroup" aria-labelledby="pickup-heading" style={{ display: "contents" }}>
+              {(branches ?? []).map((branch) => (
+                <OptionCard
+                  key={branch.id}
+                  name="branch"
+                  value={branch.id}
+                  checked={checkout.pickupBranch?.id === branch.id}
+                  onChange={() => update({ pickupBranch: { id: branch.id, label: branch.label } })}
+                  title={branch.label}
+                  description={
+                    branch.distanceKm !== null
+                      ? `${branch.distanceKm}km from your address. ${branch.hoursLabel}.`
+                      : `${branch.address}. ${branch.hoursLabel}.`
+                  }
+                  meta={branch.closest ? "Closest" : undefined}
+                />
+              ))}
+            </div>
+            {branches?.length === 0 && (
+              <p className={cx(styles.note, styles.noteError)} role="alert">
+                <AlertCircle aria-hidden strokeWidth={2} />
+                We couldn&apos;t load our branches. Refresh to try again.
+              </p>
+            )}
             <p className={styles.note}>
-              <Store aria-hidden strokeWidth={2} />
-              Collect from Sidi and Sons, Abuja. We'll text you when it's ready, usually within {
-                PICKUP_READY_MINUTES
-              }{" "}
-              minutes.
+              <Clock aria-hidden strokeWidth={2} />
+              We will text you when your order is packed and ready. Bring your order number.
             </p>
             {!shopper && (
               <div className={styles.contactRow}>
@@ -222,19 +334,17 @@ export function DeliveryStep({
           </section>
         )}
 
-        <section className={styles.card}>
-          <TextField
-            label={delivery ? "Delivery note (optional)" : "Note for the store (optional)"}
-            placeholder={
-              delivery
-                ? "For example: call me when you get to the gate"
-                : "For example: please pack fragile items separately"
-            }
-            value={checkout.note}
-            maxLength={500}
-            onChange={(event) => update({ note: event.target.value })}
-          />
-        </section>
+        {delivery && (
+          <section className={styles.card}>
+            <TextField
+              label="Delivery note (optional)"
+              placeholder="For example: call me when you get to the gate"
+              value={checkout.note}
+              maxLength={500}
+              onChange={(event) => update({ note: event.target.value })}
+            />
+          </section>
+        )}
       </div>
 
       <OrderSummary
@@ -250,8 +360,13 @@ export function DeliveryStep({
                 {blocker}
               </p>
             )}
-            <Button fullWidth onClick={continueToPayment} aria-disabled={Boolean(blocker) || undefined}>
-              Continue to payment
+            <Button
+              id="continue-to-payment"
+              fullWidth
+              onClick={continueToPayment}
+              aria-disabled={Boolean(blocker) || undefined}
+            >
+              {waitingToContinue ? "Checking your order…" : "Continue to payment"}
             </Button>
           </>
         }
@@ -259,12 +374,10 @@ export function DeliveryStep({
 
       {editing && (
         <AddressForm
-          initial={editing}
+          initial={editing.values}
           onCancel={closeForm}
-          onSave={(address) => {
-            update({ newAddress: address, addressChoice: "new" });
-            setEditing(null);
-          }}
+          onSave={saveAddress}
+          onDelete={editing.id || editing.values.line1 ? deleteAddress : undefined}
         />
       )}
     </>

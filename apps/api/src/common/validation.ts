@@ -8,8 +8,11 @@ export class ZodPipe<T> implements PipeTransform<unknown, T> {
   transform(value: unknown): T {
     const result = this.schema.safeParse(value);
     if (!result.success) {
+      // Our schemas phrase shopper-facing messages as sentences ("Enter your full name.");
+      // zod's own defaults aren't, so those fall back to a generic message.
+      const custom = result.error.issues.find((issue) => issue.message.endsWith("."));
       throw new BadRequestException({
-        message: "Invalid request",
+        message: custom?.message ?? "Invalid request",
         errors: result.error.flatten().fieldErrors,
       });
     }

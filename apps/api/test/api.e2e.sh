@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Smoke test against a running, seeded API: `pnpm db:seed && pnpm start`, then `bash test/api.e2e.sh`.
-# Checks the figures the Figma checkout shows, coupon rules, stock checks and order creation.
-set -euo pipefail
-B="${API_URL:-http://localhost:4000/api/v1}"
-pass=0
-check() { # name, actual, expected
-  if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); echo "ok   $1"; else echo "FAIL $1: got '$2', expected '$3'"; exit 1; fi
-}
-json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+# Smoke test against a running, seeded API (see lib.sh). Checks the figures the Figma checkout
+# shows, coupon rules, stock checks and order creation.
+source "$(dirname "$0")/lib.sh"
 
 PRODUCTS=$(curl -sf "$B/products?limit=60")
 variant() { echo "$PRODUCTS" | json "[p['variantId'] for p in d['items'] if p['slug']=='$1'][0]"; }
@@ -23,8 +17,8 @@ check "4.2km from the store" "$(echo "$Q" | json "d['distanceKm']")" 4.2
 check "delivery fee ₦1,200" "$(echo "$Q" | json "d['deliveryFee']")" 120000
 check "total ₦19,452" "$(echo "$Q" | json "d['total']")" 1945200
 
-Q=$(curl -sf -X POST "$B/checkout/quote" -H 'content-type: application/json' -H 'x-shopper-phone: 08031234567' \
-  -d "{\"fulfillmentType\":\"delivery\",\"lines\":$LINES,\"couponCode\":\"SIDI10\",\"address\":{\"area\":\"Wuse 2\",\"city\":\"Abuja\"}}")
+ADA=$(signin_ada)
+Q=$(call POST /checkout/quote "{\"fulfillmentType\":\"delivery\",\"lines\":$LINES,\"couponCode\":\"SIDI10\",\"address\":{\"area\":\"Wuse 2\",\"city\":\"Abuja\"}}" "$ADA")
 check "first-order coupon refused for a returning shopper" "$(echo "$Q" | json "d['couponError']")" first_order_only
 check "area-based distance when no coordinates" "$(echo "$Q" | json "d['distanceKm'] is not None")" True
 
@@ -50,10 +44,12 @@ O=$(curl -sf -X POST "$B/orders" -H 'content-type: application/json' \
   -d "{\"fulfillmentType\":\"delivery\",\"lines\":$LINES,\"couponCode\":\"SIDI10\",\"paymentMethod\":\"bank_transfer\",\"customer\":{\"fullName\":\"Test Shopper\",\"phone\":\"$PHONE\"},\"address\":{\"label\":\"Home\",\"fullName\":\"Test Shopper\",\"phone\":\"$PHONE\",\"line1\":\"3 Gana Street\",\"area\":\"Maitama\",\"city\":\"Abuja\",\"state\":\"FCT\",\"isDefault\":true}}")
 check "new shopper's order created and awaiting payment" "$(echo "$O" | json "d['status']")" pending_payment
 check "order number follows SS-1042" "$(echo "$O" | json "int(d['orderNumber'].split('-')[1]) > 1042")" True
-ACTIVE=$(curl -sf -H "x-shopper-phone: $PHONE" "$B/me/active-order")
-check "new order shows as active" "$(echo "$ACTIVE" | json "d['order']['orderNumber']")" "$(echo "$O" | json "d['orderNumber']")"
+GUEST=$(signin_phone "$PHONE")
+ACTIVE=$(call GET "/me/orders?tab=active" "" "$GUEST")
+check "guest order shows once they sign in with that number" "$(echo "$ACTIVE" | json "d['orders'][0]['orderNumber']")" "$(echo "$O" | json "d['orderNumber']")"
+check "unpaid order counts as active" "$(call GET /me/active-order "" "$GUEST" | json "d['activeCount']")" 1
 
-HOME_FEED=$(curl -sf -H 'x-shopper-phone: 08031234567' "$B/home")
+HOME_FEED=$(call GET /home "" "$ADA")
 check "Buy again uses the delivered order" "$(echo "$HOME_FEED" | json "sorted(p['name'] for p in d['sections'][0]['products'])")" \
   "['Green apples', 'Ground spice mix', 'Household bleach', 'Mixed vegetables', 'Vitamin D3 supplement']"
 

@@ -19,6 +19,8 @@ export interface CheckoutState {
   contact: { fullName: string; phone: string };
   /** An order sent to Paystack and not yet confirmed, so Back from Paystack doesn't place it twice. */
   pendingPayment: PendingPayment | null;
+  /** The branch chosen under "Choose a branch" (pickup). */
+  pickupBranch: { id: string; label: string } | null;
 }
 
 export interface PendingPayment {
@@ -34,6 +36,7 @@ const INITIAL: CheckoutState = {
   paymentMethod: "card",
   contact: { fullName: "", phone: "" },
   pendingPayment: null,
+  pickupBranch: null,
 };
 
 const STORAGE_KEY = "sidi.checkout.v1";

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ElementType } from "react";
 import { Heart, ImageIcon } from "lucide-react";
 import { discountPercent, formatNaira, type ProductDto } from "@sidi/shared";
 import { cx } from "../cx";
@@ -20,6 +21,10 @@ export interface ProductCardProps {
   saved?: boolean;
   onToggleSave?: () => void;
   className?: string;
+  /** Product page link; the whole card is clickable, buttons still work on their own. */
+  href?: string;
+  /** Link component to render the link with (e.g. Next.js Link); a plain anchor by default. */
+  linkAs?: ElementType;
 }
 
 export function ProductCard({
@@ -31,6 +36,8 @@ export function ProductCard({
   saved = false,
   onToggleSave,
   className,
+  href,
+  linkAs: LinkAs = "a",
 }: ProductCardProps) {
   const percentOff = discountPercent(product.price, product.compareAtPrice);
   const onOffer = percentOff !== null && product.inStock;
@@ -68,7 +75,15 @@ export function ProductCard({
         )}
       </div>
       <div className={styles.details}>
-        <h3 className={styles.name}>{product.name}</h3>
+        <h3 className={styles.name}>
+          {href ? (
+            <LinkAs href={href} className={styles.link} prefetch={LinkAs === "a" ? undefined : false}>
+              {product.name}
+            </LinkAs>
+          ) : (
+            product.name
+          )}
+        </h3>
         <p className={styles.unit}>{product.unitLabel}</p>
       </div>
       <div className={styles.priceRow}>

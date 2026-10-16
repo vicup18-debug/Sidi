@@ -15,7 +15,14 @@ async function bootstrap() {
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
-  app.enableCors({ origin: origins });
+  // Credentials: the storefront sends the sign-in cookie with its requests.
+  app.enableCors({ origin: origins, credentials: true });
+  // Behind a load balancer or proxy, trust it for the shopper's IP (used by rate limits).
+  if (process.env.TRUST_PROXY)
+    app
+      .getHttpAdapter()
+      .getInstance()
+      .set("trust proxy", Number(process.env.TRUST_PROXY) || 1);
   app.enableShutdownHooks();
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);

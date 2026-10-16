@@ -4,13 +4,14 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SearchX } from "lucide-react";
-import type { CategoryDto, ProductPage, ProductSort } from "@sidi/shared";
+import type { CategoryDto, FacetCount, ProductPage, ProductSort } from "@sidi/shared";
 import { Button, Chip } from "@sidi/ui";
 import { storeApi } from "@/lib/api";
-import { aisleFilters, PAGE_SIZE, PRICE_BANDS, SORTS, type AisleBase, type PriceBand } from "@/lib/aisle";
+import { aisleFilters, PAGE_SIZE, PRICE_BANDS, sortsFor, type AisleBase, type PriceBand } from "@/lib/aisle";
 import { ProductGrid } from "../product/ProductGrid";
 import { EmptyState } from "../StoreUnavailable";
 import { DropdownChip } from "./DropdownChip";
+import { NoResults } from "./NoResults";
 import styles from "./Aisle.module.css";
 
 /**
@@ -19,17 +20,21 @@ import styles from "./Aisle.module.css";
  */
 export function AisleView({
   title,
+  breadcrumb,
   base,
-  categories,
+  category,
   initialPage,
-  categoryChipsNavigate = false,
+  chipCounts = false,
 }: {
   title: string;
+  /** Last breadcrumb item: "Deals", "Search", or the category trail. */
+  breadcrumb: { label: string; href?: string }[];
   base: AisleBase;
-  categories: CategoryDto[];
+  /** On a category page: its subcategories become the chips, and they navigate. */
+  category?: CategoryDto;
   initialPage: ProductPage | null;
-  /** On a category page, chips switch category (navigate); elsewhere they filter. */
-  categoryChipsNavigate?: boolean;
+  /** Search shows counts on the category chips: "Fresh food (5)". */
+  chipCounts?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -38,16 +43,19 @@ export function AisleView({
   const sort = (searchParams.get("sort") as ProductSort | null) ?? base.defaultSort;
   const inStock = searchParams.get("inStock") === "1";
   const price = (searchParams.get("price") as PriceBand | null) ?? "any";
-  const chipCategory = categoryChipsNavigate ? base.category : (searchParams.get("category") ?? undefined);
+  const brand = searchParams.get("brand");
+  const navigateChips = Boolean(category);
+  const chipCategory = navigateChips ? undefined : (searchParams.get("category") ?? undefined);
   const filters = useMemo(
-    () => aisleFilters(base, searchParams, categoryChipsNavigate),
+    () => aisleFilters(base, searchParams, navigateChips),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- base is a fresh object each render; compare its fields
-    [base.deals, base.q, base.category, base.defaultSort, searchParams, categoryChipsNavigate],
+    [base.deals, base.q, base.category, base.defaultSort, searchParams, navigateChips],
   );
   const filtersKey = JSON.stringify(filters);
 
   const [items, setItems] = useState(initialPage?.items ?? []);
   const [total, setTotal] = useState(initialPage?.total ?? 0);
+  const [facets, setFacets] = useState(initialPage?.facets ?? { categories: [], brands: [] });
   const [cursor, setCursor] = useState<string | null>(initialPage?.nextCursor ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialPage ? null : "We couldn't load these products.");
@@ -64,6 +72,7 @@ export function AisleView({
         if (id !== requestId.current) return;
         setItems((current) => (replace ? page.items : [...current, ...page.items]));
         setTotal(page.total);
+        setFacets(page.facets);
         setCursor(page.nextCursor);
       } catch (caught) {
         if (id === requestId.current) setError(caught instanceof Error ? caught.message : "Something went wrong.");
@@ -105,8 +114,23 @@ export function AisleView({
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
 
-  const hasFilters = inStock || price !== "any";
-  const sortLabel = SORTS.find((option) => option.value === sort)?.label ?? "Most popular";
+  const hasFilters = inStock || price !== "any" || Boolean(brand);
+  const sorts = sortsFor(base);
+  const sortLabel = sorts.find((option) => option.value === sort)?.label ?? "Most popular";
+  const brandOptions = [
+    { value: "", label: "Any brand" },
+    ...facets.brands.map((facet: FacetCount) => ({ value: facet.value, label: `${facet.label} (${facet.count})` })),
+  ];
+
+  // "Search: no results": nothing matches the words at all (not just the filters).
+  if (base.q && total === 0 && items.length === 0 && !hasFilters && !chipCategory && !loading && !error) {
+    return <NoResults query={base.q} />;
+  }
+
+  const allCount = facets.categories.reduce((sum, facet) => sum + facet.count, 0);
+  const subcategories = category
+    ? { parentSlug: category.parent?.slug ?? category.slug, items: category.subcategories }
+    : null;
   const priceLabel = price === "any" ? "Price" : (PRICE_BANDS.find((band) => band.value === price)?.label ?? "Price");
 
   return (
@@ -115,9 +139,23 @@ export function AisleView({
         <nav aria-label="Breadcrumb">
           <ol className={styles.breadcrumb}>
             <li>
-              <Link href="/">Home</Link>
+              <Link href="/" prefetch={false}>
+                Home
+              </Link>
             </li>
-            <li aria-current="page">{title}</li>
+            {breadcrumb.map((crumb, index) =>
+              index < breadcrumb.length - 1 && crumb.href ? (
+                <li key={crumb.label}>
+                  <Link href={crumb.href} prefetch={false}>
+                    {crumb.label}
+                  </Link>
+                </li>
+              ) : (
+                <li key={crumb.label} aria-current={index === breadcrumb.length - 1 ? "page" : undefined}>
+                  {crumb.label}
+                </li>
+              ),
+            )}
           </ol>
         </nav>
         <div className={styles.titleRow}>
@@ -130,41 +168,43 @@ export function AisleView({
           <DropdownChip
             label={`Sort: ${sortLabel}`}
             value={sort}
-            options={SORTS}
+            options={sorts}
             align="right"
             onChange={(value) => setParam("sort", value === base.defaultSort ? null : value)}
           />
         </div>
       </div>
 
-      {categories.length > 0 && (
+      {subcategories && subcategories.items.length > 0 && (
+        <div className={styles.chips} role="group" aria-label="Subcategories">
+          <Chip selected={!category?.parent} onClick={() => router.push(`/c/${subcategories.parentSlug}`)}>
+            All
+          </Chip>
+          {subcategories.items.map((item) => (
+            <Chip
+              key={item.slug}
+              selected={item.slug === category?.slug}
+              onClick={() => router.push(`/c/${item.slug}`)}
+            >
+              {item.name}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {!subcategories && facets.categories.length > 1 && (
         <div className={styles.chips} role="group" aria-label="Categories">
-          {categoryChipsNavigate ? (
-            categories.map((category) => (
-              <Chip
-                key={category.id}
-                selected={category.slug === base.category}
-                onClick={() => router.push(`/c/${category.slug}`)}
-              >
-                {category.name}
-              </Chip>
-            ))
-          ) : (
-            <>
-              <Chip selected={!chipCategory} onClick={() => setParam("category", null)}>
-                All
-              </Chip>
-              {categories.map((category) => (
-                <Chip
-                  key={category.id}
-                  selected={chipCategory === category.slug}
-                  onClick={() => setParam("category", category.slug)}
-                >
-                  {category.name}
-                </Chip>
-              ))}
-            </>
-          )}
+          <Chip selected={!chipCategory} onClick={() => setParam("category", null)}>
+            {chipCounts ? `All (${allCount})` : "All"}
+          </Chip>
+          {facets.categories.map((facet) => (
+            <Chip
+              key={facet.value}
+              selected={chipCategory === facet.value}
+              onClick={() => setParam("category", chipCategory === facet.value ? null : facet.value)}
+            >
+              {chipCounts ? `${facet.label} (${facet.count})` : facet.label}
+            </Chip>
+          ))}
         </div>
       )}
 
@@ -177,6 +217,15 @@ export function AisleView({
           selected={price !== "any"}
           onChange={(value) => setParam("price", value === "any" ? null : value)}
         />
+        {(facets.brands.length > 0 || brand) && (
+          <DropdownChip
+            label={brand ?? "Brand"}
+            value={brand ?? ""}
+            options={brandOptions}
+            selected={Boolean(brand)}
+            onChange={(value) => setParam("brand", value || null)}
+          />
+        )}
         <Chip selected={inStock} onClick={() => setParam("inStock", inStock ? null : "1")}>
           In stock only
         </Chip>
@@ -188,6 +237,7 @@ export function AisleView({
               const params = new URLSearchParams(searchParams.toString());
               params.delete("price");
               params.delete("inStock");
+              params.delete("brand");
               const query = params.toString();
               router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
             }}

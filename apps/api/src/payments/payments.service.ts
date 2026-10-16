@@ -11,10 +11,21 @@ import {
 } from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database, DbOrTx } from "../db/client";
-import { auditLogs, inventory, notifications, orderItems, orders, payments, promotions, users } from "../db/schema";
+import {
+  auditLogs,
+  inventory,
+  orderItems,
+  orderStatusEvents,
+  orders,
+  payments,
+  promotions,
+  savedCards,
+  users,
+} from "../db/schema";
+import { NotificationsService } from "../notifications/notifications.service";
 import { PaystackClient, type PaystackTransaction } from "./paystack.client";
 
-const PAID_STATUSES: OrderStatus[] = ["paid", "packed", "dispatched", "delivered"];
+const PAID_STATUSES: OrderStatus[] = ["paid", "packed", "ready_for_pickup", "dispatched", "delivered"];
 /** Paystack statuses that mean the shopper may still complete the payment (e.g. a transfer in flight). */
 const IN_FLIGHT = new Set(["ongoing", "pending", "processing", "queued"]);
 const FAILED = new Set(["failed", "reversed"]);
@@ -45,6 +56,7 @@ export class PaymentsService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly paystack: PaystackClient,
+    private readonly notifications: NotificationsService,
   ) {}
 
   get enabled(): boolean {
@@ -186,9 +198,17 @@ export class PaymentsService {
         return;
       }
 
+      const card = transaction.authorization;
+      const isCard = (transaction.channel ?? card?.channel) === "card";
       await tx
         .update(payments)
-        .set({ status: "successful", paidAt: transaction.paid_at ? new Date(transaction.paid_at) : new Date() })
+        .set({
+          status: "successful",
+          paidAt: transaction.paid_at ? new Date(transaction.paid_at) : new Date(),
+          channel: transaction.channel ?? card?.channel ?? null,
+          cardBrand: isCard ? (card?.card_type?.trim().toLowerCase() ?? null) : null,
+          cardLast4: isCard ? (card?.last4 ?? null) : null,
+        })
         .where(eq(payments.id, payment.id));
 
       const [order] = await tx.select().from(orders).where(eq(orders.id, payment.orderId)).for("update");
@@ -205,18 +225,59 @@ export class PaymentsService {
       }
 
       await tx.update(orders).set({ status: "paid" }).where(eq(orders.id, order.id));
+      await tx.insert(orderStatusEvents).values({ orderId: order.id, status: "paid" });
       await this.takeStock(tx, order);
+      if (isCard && card?.reusable && card.authorization_code && card.signature && card.last4) {
+        // Account > Saved cards. Paystack keeps the card; we keep its reusable authorisation.
+        const [hasDefault] = await tx
+          .select({ id: savedCards.id })
+          .from(savedCards)
+          .where(and(eq(savedCards.userId, order.userId), eq(savedCards.isDefault, true)));
+        await tx
+          .insert(savedCards)
+          .values({
+            userId: order.userId,
+            authorizationCode: card.authorization_code,
+            signature: card.signature,
+            brand: card.card_type?.trim().toLowerCase() || "card",
+            last4: card.last4,
+            expMonth: (card.exp_month ?? "").padStart(2, "0").slice(-2),
+            expYear: card.exp_year ?? "",
+            bank: card.bank ?? null,
+            isDefault: !hasDefault,
+          })
+          .onConflictDoUpdate({
+            target: [savedCards.userId, savedCards.signature],
+            set: { authorizationCode: card.authorization_code },
+          });
+      }
       if (order.promotionId) {
         await tx
           .update(promotions)
           .set({ timesUsed: sql`${promotions.timesUsed} + 1` })
           .where(eq(promotions.id, order.promotionId));
       }
-      await tx
-        .insert(notifications)
-        .values({ userId: order.userId, orderId: order.id, channel: "sms", eventType: "payment_confirmed" });
+      await this.notifications.queue(tx, { userId: order.userId, orderId: order.id, event: "payment_confirmed" });
       this.logger.log(`Order ${order.orderNumber} paid (${transaction.reference}, ${transaction.channel ?? "?"})`);
     });
+  }
+
+  /**
+   * Refunds the successful payment on an order (cancellation). Returns false when there
+   * was nothing to refund. Throws if Paystack refuses, so the order isn't marked cancelled.
+   */
+  async refundOrder(tx: DbOrTx, orderId: string): Promise<boolean> {
+    const [paid] = await tx
+      .select()
+      .from(payments)
+      .where(and(eq(payments.orderId, orderId), eq(payments.status, "successful")))
+      .for("update");
+    if (!paid) return false;
+    if (this.paystack.enabled && !paid.gatewayReference.endsWith("-demo")) {
+      await this.paystack.refund(paid.gatewayReference, nairaToKobo(paid.amount));
+    }
+    await tx.update(payments).set({ status: "refunded", refundedAt: new Date() }).where(eq(payments.id, paid.id));
+    return true;
   }
 
   async markFailed(reference: string): Promise<void> {

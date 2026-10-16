@@ -1,3 +1,9 @@
+.signedOut {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-9);
+  margin-top: var(--space-2);
+}
 .greeting {
   display: flex;
   flex-direction: column;
@@ -158,7 +164,131 @@
   z-index: 2;
 }
 
+/* ---------- Signed-out Home ---------- */
+.welcome {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 280px;
+  overflow: hidden;
+  padding: 0 var(--space-4) 0 var(--space-10);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-brand);
+  color: var(--color-text-on-brand);
+}
+.welcomeText {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  width: 380px;
+  max-width: 100%;
+  padding: 21px 0;
+}
+.welcomeEyebrow {
+  font: 600 12px/16px var(--font-body);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+.welcomeTitle {
+  font: 800 36px/44px var(--font-heading);
+  letter-spacing: -0.5px;
+}
+.welcomeBody {
+  font: 400 14px/20px var(--font-body);
+}
+.welcomeActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-1);
+}
+.welcomeButton {
+  height: 48px;
+  padding: 0 var(--space-6);
+  border: 1.5px solid var(--color-border-brand);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-brand);
+  font: 600 16px/24px var(--font-body);
+  cursor: pointer;
+}
+.welcomeButton:hover {
+  background: var(--color-bg-brand-subtle);
+}
+.welcomeButton:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.6);
+}
+.welcomeOffer {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-accent);
+  font: 600 14px/20px var(--font-body);
+  white-space: nowrap;
+}
+.welcomePhoto {
+  flex-shrink: 0;
+  width: 340px;
+  height: 280px;
+}
+.welcomeCorner {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 96px;
+  height: 96px;
+  background: var(--color-bg-accent);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.tileImage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 76px;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  transition: box-shadow 120ms ease;
+}
+.tileImage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.tile:hover .tileImage {
+  box-shadow: inset 0 0 0 1.5px var(--color-border-brand);
+}
+.tileLabel {
+  color: var(--color-text-primary);
+  font: 500 12px/16px var(--font-body);
+  text-align: center;
+}
+
 @media (max-width: 1023px) {
+  .welcomePhoto {
+    width: 220px;
+    height: auto;
+  }
+  .tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
   .promos {
     grid-template-columns: 1fr;
   }
@@ -178,5 +308,18 @@
     height: 120px;
     top: 10px;
     right: 20px;
+  }
+}
+
+@media (max-width: 640px) {
+  .welcome {
+    padding: 0 var(--space-5);
+  }
+  .welcomePhoto {
+    display: none;
+  }
+  .welcomeTitle {
+    font-size: 28px;
+    line-height: 36px;
   }
 }

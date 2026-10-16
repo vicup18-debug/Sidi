@@ -14,6 +14,10 @@ export interface CartLine {
   unitPrice: Kobo;
   soldByWeight: boolean;
   quantity: number;
+  /** For the -10% badge on the cart page; absent on carts saved before it existed. */
+  compareAtPrice?: Kobo | null;
+  /** Links the cart row to the product page. */
+  slug?: string;
 }
 
 export interface AppliedCoupon {
@@ -28,14 +32,30 @@ interface CartState {
   coupon: AppliedCoupon | null;
 }
 
+/** What was just added, for the "Added to your cart" pop-up. */
+export interface AddedNotice {
+  id: number;
+  product: ProductDto;
+  quantity: number;
+}
+
+interface AddOptions {
+  quantity?: number;
+  /** Skip the "Added to your cart" pop-up (e.g. reordering a whole order). */
+  quiet?: boolean;
+}
+
 interface CartContextValue extends CartState {
   ready: boolean;
   itemCount: number;
   totals: ReturnType<typeof computeTotals>;
   quantityOf: (variantId: string) => number;
-  add: (product: ProductDto) => void;
+  add: (product: ProductDto, options?: AddOptions) => void;
   increment: (variantId: string) => void;
   decrement: (variantId: string) => void;
+  remove: (variantId: string) => void;
+  added: AddedNotice | null;
+  dismissAdded: () => void;
   setCoupon: (coupon: AppliedCoupon | null) => void;
   clear: () => void;
   isOpen: boolean;
@@ -51,6 +71,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<CartState>({ lines: [], coupon: null });
   const [ready, setReady] = useState(false);
   const [isOpen, setOpen] = useState(false);
+  const [added, setAdded] = useState<AddedNotice | null>(null);
 
   // Load after mount so server and first client render match.
   useEffect(() => {
@@ -84,14 +105,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
       itemCount: state.lines.reduce((sum, line) => sum + line.quantity, 0),
       totals,
       quantityOf: (variantId) => state.lines.find((line) => line.variantId === variantId)?.quantity ?? 0,
-      add: (product) =>
+      add: (product, options = {}) => {
+        const quantity = Math.max(1, Math.min(MAX_PER_LINE, options.quantity ?? 1));
+        if (!options.quiet) setAdded((previous) => ({ id: (previous?.id ?? 0) + 1, product, quantity }));
         setState((current) => {
           if (current.lines.some((line) => line.variantId === product.variantId)) {
             return {
               ...current,
               lines: current.lines.map((line) =>
                 line.variantId === product.variantId
-                  ? { ...line, quantity: Math.min(MAX_PER_LINE, line.quantity + 1) }
+                  ? { ...line, quantity: Math.min(MAX_PER_LINE, line.quantity + quantity) }
                   : line,
               ),
             };
@@ -104,19 +127,26 @@ export function CartProvider({ children }: { children: ReactNode }) {
             imageUrl: product.imageUrl,
             unitPrice: product.price,
             soldByWeight: product.soldByWeight,
-            quantity: 1,
+            quantity,
+            compareAtPrice: product.compareAtPrice,
+            slug: product.slug,
           };
           return { ...current, lines: [...current.lines, line] };
-        }),
+        });
+      },
       increment: (variantId) => update(variantId, 1),
       decrement: (variantId) => update(variantId, -1),
+      remove: (variantId) =>
+        setState((current) => ({ ...current, lines: current.lines.filter((line) => line.variantId !== variantId) })),
+      added,
+      dismissAdded: () => setAdded(null),
       setCoupon: (coupon) => setState((current) => ({ ...current, coupon })),
       clear: () => setState({ lines: [], coupon: null }),
       isOpen,
       open,
       close,
     };
-  }, [state, ready, isOpen, update, open, close]);
+  }, [state, ready, isOpen, update, open, close, added]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

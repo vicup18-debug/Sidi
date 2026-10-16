@@ -5,19 +5,37 @@ import { usePathname } from "next/navigation";
 import { Heart, House, LayoutGrid, Tag, Truck, User } from "lucide-react";
 import type { CategoryDto } from "@sidi/shared";
 import { cx } from "@sidi/ui";
+import { useSession } from "@/lib/session";
 import { Logo } from "../Logo";
 import styles from "./Shell.module.css";
 
 const NAV = [
-  { href: "/", label: "Home", Icon: House },
-  { href: "/deals", label: "Deals", Icon: Tag },
-  { href: "/saved", label: "Saved items", Icon: Heart },
-  { href: "/orders", label: "Orders", Icon: Truck },
-  { href: "/account", label: "Account", Icon: User },
+  { href: "/", label: "Home", Icon: House, signedInOnly: false },
+  { href: "/deals", label: "Deals", Icon: Tag, signedInOnly: false },
+  { href: "/saved", label: "Saved items", Icon: Heart, signedInOnly: true },
+  { href: "/orders", label: "Orders", Icon: Truck, signedInOnly: true },
+  { href: "/account", label: "Account", Icon: User, signedInOnly: true },
 ] as const;
 
-export function Sidebar({ categories, activeOrderCount }: { categories: CategoryDto[]; activeOrderCount: number }) {
+/**
+ * Sidebar from the design. Signed out it shows Home and Deals only ("Home (signed out)").
+ * Hovering a category opens its fly-out menu (desktop); clicking goes to the category.
+ */
+export function Sidebar({
+  categories,
+  activeOrderCount,
+  menuSlug,
+  onCategoryHover,
+  onCategoryLeave,
+}: {
+  categories: CategoryDto[];
+  activeOrderCount: number;
+  menuSlug: string | null;
+  onCategoryHover: (slug: string) => void;
+  onCategoryLeave: () => void;
+}) {
   const pathname = usePathname();
+  const { signedIn } = useSession();
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
@@ -28,7 +46,7 @@ export function Sidebar({ categories, activeOrderCount }: { categories: Category
           <Logo variant="mark" className={styles.logoMark} />
         </div>
 
-        {NAV.map(({ href, label, Icon }) => (
+        {NAV.filter((item) => signedIn || !item.signedInOnly).map(({ href, label, Icon }) => (
           <Link
             key={href}
             href={href}
@@ -54,18 +72,20 @@ export function Sidebar({ categories, activeOrderCount }: { categories: Category
         <ul
           aria-labelledby="sidebar-categories"
           style={{ listStyle: "none", margin: 0, padding: 0, display: "contents" }}
+          onMouseLeave={onCategoryLeave}
         >
           {categories.map((category) => {
             const href = `/c/${category.slug}`;
-            const active = pathname === href;
+            const active = pathname === href || menuSlug === category.slug;
             return (
               <li key={category.id} style={{ display: "contents" }}>
                 <Link
                   href={href}
                   prefetch={false}
                   className={cx(styles.categoryItem, active && styles.categoryItemActive)}
-                  aria-current={active ? "page" : undefined}
+                  aria-current={pathname === href ? "page" : undefined}
                   title={category.name}
+                  onMouseEnter={() => onCategoryHover(category.slug)}
                 >
                   {category.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element -- catalog images come from the API host

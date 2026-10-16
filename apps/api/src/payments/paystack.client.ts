@@ -11,6 +11,18 @@ export interface PaystackTransaction {
   currency: string;
   paid_at: string | null;
   channel: string | null;
+  /** Card details for "Visa ending 4417" and Account > Saved cards. */
+  authorization?: {
+    authorization_code?: string;
+    card_type?: string;
+    last4?: string;
+    exp_month?: string;
+    exp_year?: string;
+    bank?: string;
+    channel?: string;
+    reusable?: boolean;
+    signature?: string;
+  } | null;
 }
 
 export class PaystackError extends Error {
@@ -72,6 +84,11 @@ export class PaystackClient {
       metadata: input.metadata,
     });
     return { authorizationUrl: data.authorization_url };
+  }
+
+  /** Full refund of a transaction (cancelled order). https://paystack.com/docs/api/refund/ */
+  async refund(reference: string, amountKobo: number): Promise<void> {
+    await this.request("POST", "/refund", { transaction: reference, amount: amountKobo });
   }
 
   verify(reference: string): Promise<PaystackTransaction> {

@@ -21,8 +21,12 @@ jobs:
     env:
       DATABASE_URL: postgresql://sidi:sidi@localhost:5432/sidi
       NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
-      NEXT_PUBLIC_DEMO_SHOPPER_PHONE: "08031234567"
       ASSET_BASE_URL: http://localhost:3000
+      # Sign-in codes come back in API responses so the tests can sign in (never in production).
+      AUTH_EXPOSE_CODES: "true"
+      AUTH_SECRET: ci-only-secret-not-for-production
+      SEED_STAFF_EMAIL: manager@sidiandsons.example
+      SEED_STAFF_PASSWORD: ci-manager-password
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -43,6 +47,6 @@ jobs:
           PAYSTACK_BASE_URL: http://localhost:4010
         run: |
           node apps/api/test/fake-paystack.mjs &
-          node apps/api/dist/main.js &
+          node apps/api/dist/main.js > /tmp/api.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:4000/api/v1/health && break; sleep 1; done
-          pnpm test:e2e
+          API_LOG=/tmp/api.log pnpm test:e2e

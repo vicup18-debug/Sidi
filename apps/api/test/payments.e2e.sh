@@ -1,18 +1,9 @@
 #!/usr/bin/env bash
 # Payment flow against the fake Paystack (test/fake-paystack.mjs) and a running, seeded API started with
 # PAYSTACK_SECRET_KEY=sk_test_fake PAYSTACK_BASE_URL=http://localhost:4010. Needs psql and DATABASE_URL.
-set -euo pipefail
-B="${API_URL:-http://localhost:4000/api/v1}"
+source "$(dirname "$0")/lib.sh"
 P="${FAKE_PAYSTACK_URL:-http://localhost:4010}"
-DB="${DATABASE_URL:?set DATABASE_URL}"
-DB="${DB%%\?*}" # psql doesn't accept ?schema=
-pass=0
-check() { # name, actual, expected
-  if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); echo "ok   $1"; else echo "FAIL $1: got '$2', expected '$3'"; exit 1; fi
-}
-json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
-sql() { psql "$DB" -tAc "$1"; }
-phone() { echo "0809$(printf '%07d' $(((RANDOM * 32768 + RANDOM) % 10000000)))"; }
+phone() { random_phone; }
 
 PRODUCTS=$(curl -sf "$B/products?limit=60")
 variant() { echo "$PRODUCTS" | json "[p['variantId'] for p in d['items'] if p['slug']=='$1'][0]"; }
@@ -53,7 +44,7 @@ check "order is paid" "$(sql "select status from orders where order_number = '$N
 check "payment marked successful" "$(sql "select status from payments where gateway_reference = '$REF'")" successful
 check "3 apples taken from stock" "$(stock "$NUM" "$APPLE")" "$((BEFORE - 3))"
 check "payment_confirmed notification queued" \
-  "$(sql "select count(*) from notifications n join orders o on o.id = n.order_id where o.order_number = '$NUM' and n.event_type = 'payment_confirmed'")" 1
+  "$(sql "select count(*) > 0 from notifications n join orders o on o.id = n.order_id where o.order_number = '$NUM' and n.event_type = 'payment_confirmed'")" t
 curl -sf -X POST "$P/__control/$REF/webhook" >/dev/null
 check "repeated webhook takes no more stock" "$(stock "$NUM" "$APPLE")" "$((BEFORE - 3))"
 S=$(curl -sf "$B/payments/$REF")
@@ -82,7 +73,7 @@ R=$(curl -sf -X POST "$B/payments/$REF/retry")
 REF2=$(echo "$R" | json "d['paymentReference']")
 check "retry has a new reference for the same order" "$(echo "$REF2" | cut -d- -f1-2) $([[ $REF2 != "$REF" ]] && echo new)" "$NUM new"
 check "retry returns a checkout URL" "$(echo "$R" | json "d['paymentUrl']")" "$P/pay/$REF2"
-TRACK=$(curl -sf -H "x-shopper-phone: $(sql "select u.phone from users u join orders o on o.user_id = u.id where o.order_number = '$NUM'")" "$B/me/orders/$NUM")
+TRACK=$(call GET "/me/orders/$NUM" "" "$(signin_phone "$(sql "select u.phone from users u join orders o on o.user_id = u.id where o.order_number = '$NUM'")")")
 check "tracking page gets the latest attempt for Pay now" "$(echo "$TRACK" | json "d['paymentReference']")" "$REF2"
 curl -sf -X POST "$P/__control/$REF2/succeed" >/dev/null
 check "old attempt now reports the order paid" "$(curl -sf "$B/payments/$REF" | json "d['outcome']")" paid

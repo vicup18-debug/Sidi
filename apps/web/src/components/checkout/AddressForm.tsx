@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MapPin, X } from "lucide-react";
-import { Button, Checkbox, Chip, PhoneField, SelectField, TextField } from "@sidi/ui";
+import { AlertCircle, MapPin, X } from "lucide-react";
+import { Button, Checkbox, Chip, PhoneField, SelectField, TextField, cx } from "@sidi/ui";
 import { storeApi } from "@/lib/api";
 import type { NewAddress } from "@/lib/checkout";
 import styles from "./Checkout.module.css";
@@ -13,16 +13,26 @@ const PHONE_PATTERN = /^(\+?234|0)?[789][01]\d{8}$/;
 
 type Errors = Partial<Record<"fullName" | "phone" | "line1" | "area", string>>;
 
-/** "Add a new address" dialog from the design, shown over checkout. */
+/**
+ * "Add a new address" and "Address: Edit" dialogs from the design, over checkout and on
+ * the Account page. Editing hides "Use my current location" and offers "Delete this address".
+ */
 export function AddressForm({
   initial,
   onSave,
   onCancel,
+  onDelete,
 }: {
   initial?: Partial<NewAddress>;
-  onSave: (address: NewAddress) => void;
+  /** May be async (saving to the account); an error message it throws is shown in the dialog. */
+  onSave: (address: NewAddress) => void | Promise<void>;
   onCancel: () => void;
+  /** Editing a saved address: shows "Delete this address". */
+  onDelete?: () => void | Promise<void>;
 }) {
+  const editing = Boolean(initial?.line1);
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [label, setLabel] = useState<string>(initial?.label ?? "Home");
   const [name, setName] = useState(initial?.name ?? "");
   const [fullName, setFullName] = useState(initial?.fullName ?? "");
@@ -92,9 +102,9 @@ export function AddressForm({
       dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
-    onSave({
+    const address: NewAddress = {
       label,
-      name: name.trim() || undefined,
+      name: label === "Other" ? name.trim() || undefined : undefined,
       fullName: fullName.trim(),
       phone: phone.replace(/\s/g, ""),
       line1: line1.trim(),
@@ -105,7 +115,19 @@ export function AddressForm({
       latitude: coords?.latitude,
       longitude: coords?.longitude,
       isDefault,
-    });
+    };
+    void run(() => onSave(address));
+  };
+
+  const run = async (action: () => void | Promise<void>) => {
+    setBusy(true);
+    setFormError(null);
+    try {
+      await action();
+    } catch (caught) {
+      setFormError(caught instanceof Error ? caught.message : "Something went wrong. Please try again.");
+      setBusy(false);
+    }
   };
 
   return (
@@ -114,22 +136,26 @@ export function AddressForm({
         <form onSubmit={submit} noValidate style={{ display: "contents" }}>
           <div className={styles.modalHead}>
             <h2 id="address-title" className="t-h3">
-              {initial?.line1 ? "Edit address" : "Add a new address"}
+              {editing ? "Edit address" : "Add a new address"}
             </h2>
             <button type="button" className={styles.close} onClick={onCancel} aria-label="Close">
               <X aria-hidden strokeWidth={2} />
             </button>
           </div>
 
-          <Button variant="tonal" fullWidth icon={<MapPin aria-hidden strokeWidth={2} />} onClick={useLocation}>
-            Use my current location
-          </Button>
-          {locationStatus && (
-            <p className={styles.locationStatus} role="status">
-              {locationStatus}
-            </p>
+          {!editing && (
+            <>
+              <Button variant="tonal" fullWidth icon={<MapPin aria-hidden strokeWidth={2} />} onClick={useLocation}>
+                Use my current location
+              </Button>
+              {locationStatus && (
+                <p className={styles.locationStatus} role="status">
+                  {locationStatus}
+                </p>
+              )}
+              <p className={styles.or}>or enter it yourself</p>
+            </>
           )}
-          <p className={styles.or}>or enter it yourself</p>
 
           <fieldset className={styles.labelGroup}>
             <legend>Label this address</legend>
@@ -142,13 +168,15 @@ export function AddressForm({
             </div>
           </fieldset>
 
-          <TextField
-            label="Name this address"
-            placeholder="For example: Emi's house, Mum's place"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={80}
-          />
+          {label === "Other" && (
+            <TextField
+              label="Name this address"
+              placeholder="For example: Emi's house, Mum's place"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={80}
+            />
+          )}
           <div className={styles.contactRow}>
             <TextField
               label="Full name"
@@ -207,11 +235,24 @@ export function AddressForm({
             checked={isDefault}
             onChange={(event) => setIsDefault(event.target.checked)}
           />
+          {formError && (
+            <p className={cx(styles.note, styles.noteError)} role="alert">
+              <AlertCircle aria-hidden strokeWidth={2} />
+              {formError}
+            </p>
+          )}
           <div className={styles.modalFooter}>
-            <Button variant="secondary" onClick={onCancel}>
+            {editing && onDelete && (
+              <button type="button" className={styles.deleteLink} onClick={() => void run(onDelete)} disabled={busy}>
+                Delete this address
+              </button>
+            )}
+            <Button variant="secondary" onClick={onCancel} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit">Save address</Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? "Saving…" : editing ? "Save changes" : "Save address"}
+            </Button>
           </div>
         </form>
       </div>

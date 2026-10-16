@@ -8,6 +8,27 @@
       "when": 1791714840317,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1791827987260,
+      "tag": "0001_screens",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1791829095561,
+      "tag": "0002_addresses_items_deals",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1792141890462,
+      "tag": "0003_variant_position",
+      "breakpoints": true
     }
   ]
 }

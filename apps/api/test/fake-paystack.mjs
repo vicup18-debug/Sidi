@@ -134,6 +134,20 @@ http
       });
     }
 
+    if (req.method === "POST" && url.pathname === "/refund") {
+      const body = JSON.parse(raw || "{}");
+      const tx = transactions.get(body.transaction);
+      if (!tx || tx.status !== "success") {
+        return send(res, 400, { status: false, message: "Transaction not found or not successful" });
+      }
+      tx.refundedAmount = body.amount ?? tx.amount;
+      return send(res, 200, {
+        status: true,
+        message: "Refund has been queued for processing",
+        data: { transaction: { reference: tx.reference }, amount: tx.refundedAmount, status: "pending" },
+      });
+    }
+
     if (req.method === "GET" && parts[0] === "transaction" && parts[1] === "verify") {
       const tx = transactions.get(decodeURIComponent(parts[2] ?? ""));
       if (!tx) return send(res, 400, { status: false, message: "Transaction reference not found" });

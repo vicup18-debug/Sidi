@@ -13,3 +13,7 @@ export { QuantityStepper, AddButton } from "./components/QuantityStepper";
 export type { QuantityStepperProps, AddButtonProps } from "./components/QuantityStepper";
 export { ProductCard, ProductCardSkeleton } from "./components/ProductCard";
 export type { ProductCardProps } from "./components/ProductCard";
+export { Dialog } from "./components/Dialog";
+export type { DialogProps } from "./components/Dialog";
+export { Toggle } from "./components/Toggle";
+export type { ToggleProps } from "./components/Toggle";

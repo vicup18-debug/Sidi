@@ -1,23 +1,30 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Heart } from "lucide-react";
 import type { ProductDto } from "@sidi/shared";
 import { buttonClassName } from "@sidi/ui";
 import { ProductGrid } from "@/components/product/ProductGrid";
+import { ProductShelf } from "@/components/shelf/PopularShelf";
 import { EmptyState } from "@/components/StoreUnavailable";
 import { storeApi } from "@/lib/api";
 import { useSaved } from "@/lib/saved";
-import styles from "@/components/aisle/Aisle.module.css";
+import styles from "@/components/shelf/Page.module.css";
 
+/** "Saved items" and "Empty: saved items". */
 export default function SavedPage() {
-  const { savedIds } = useSaved();
+  const { savedIds, ready } = useSaved();
   const [products, setProducts] = useState<ProductDto[] | null>(null);
   const idsKey = savedIds.join(",");
+  const fetched = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!idsKey) {
+    if (!ready) return;
+    const ids = idsKey ? idsKey.split(",") : [];
+    // Un-saving here keeps the card on screen, so the heart can be tapped again; only new saves refetch.
+    if (products && ids.every((id) => fetched.current.has(id))) return;
+    if (ids.length === 0) {
       setProducts([]);
       return;
     }
@@ -27,25 +34,27 @@ export default function SavedPage() {
       .then((page) => {
         if (cancelled) return;
         const order = idsKey.split(",");
+        fetched.current = new Set(order);
         setProducts([...page.items].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)));
       })
       .catch(() => !cancelled && setProducts([]));
     return () => {
       cancelled = true;
     };
-  }, [idsKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- products is only read to skip refetching
+  }, [idsKey, ready]);
 
-  // Keep a product on screen after it's un-saved here, so the heart can be tapped again.
   const shown = products ?? [];
+  const count = savedIds.length;
 
   return (
-    <div className={styles.aisle}>
+    <div className={styles.page}>
       <div className={styles.heading}>
         <div className={styles.title}>
           <h1>Saved items</h1>
           {products && (
             <span className={styles.count}>
-              {savedIds.length} {savedIds.length === 1 ? "item" : "items"}
+              {count} {count === 1 ? "item" : "items"}
             </span>
           )}
         </div>
@@ -53,17 +62,20 @@ export default function SavedPage() {
       {products === null ? (
         <ProductGrid products={[]} loadingCount={5} />
       ) : shown.length === 0 ? (
-        <EmptyState
-          icon={<Heart aria-hidden strokeWidth={2} />}
-          title="Nothing saved yet"
-          action={
-            <Link href="/" className={buttonClassName({ variant: "tonal", size: "medium" })}>
-              Browse the store
-            </Link>
-          }
-        >
-          Tap the heart on any product to keep it here for later.
-        </EmptyState>
+        <>
+          <EmptyState
+            icon={<Heart aria-hidden strokeWidth={2} />}
+            title="Nothing saved yet"
+            action={
+              <Link href="/deals" prefetch={false} className={buttonClassName({ variant: "primary" })}>
+                Browse deals
+              </Link>
+            }
+          >
+            Tap the heart on any product to keep it here for later.
+          </EmptyState>
+          <ProductShelf />
+        </>
       ) : (
         <ProductGrid products={shown} />
       )}

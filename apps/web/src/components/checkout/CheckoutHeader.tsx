@@ -48,7 +48,9 @@ export function CheckoutHeader() {
           <User aria-hidden strokeWidth={2} />
           <span>
             Need help?
-            <a href="tel:+2340000000000">Contact us</a>
+            <a href="/help#contact" target="_blank" rel="noreferrer">
+              Contact us
+            </a>
           </span>
         </p>
         <p className={styles.trustItem}>

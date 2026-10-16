@@ -24,6 +24,7 @@
   --color-bg-muted: #e6e9f0; /* gray/100 */
   --color-bg-disabled: #e6e9f0;
   --color-bg-footer: #dce6f8;
+  --color-bg-card-dark: #0a1b3d; /* blue/950: saved bank cards */
   --color-bg-overlay: rgba(18, 22, 32, 0.48);
 
   /* Text. Regular prices use text-primary; text-offer is for sale prices and discounts only. */
@@ -38,6 +39,7 @@
   /* Status. Error is a deeper crimson, always with an icon and message, never a solid button fill. */
   --color-text-success: #067647; /* green/600 */
   --color-bg-success-subtle: #ecfdf3; /* green/50 */
+  --color-border-success: #abefc6; /* green/200 */
   --color-text-warning: #b54708; /* amber/600 */
   --color-bg-warning-subtle: #fffaeb; /* amber/50 */
   --color-text-error: #b42318; /* crimson/600 */
@@ -63,6 +65,7 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
+  --space-9: 36px;
   --space-10: 40px;
   --space-12: 48px;
   --space-16: 64px;

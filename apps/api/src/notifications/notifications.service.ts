@@ -1,0 +1,179 @@
+import { Global, Injectable, Logger, Module, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import { and, asc, eq, inArray, lt } from "drizzle-orm";
+import { displayPhone, formatNaira, nairaToKobo } from "@sidi/shared";
+import { InjectDb } from "../db/database.module";
+import type { Database, DbOrTx } from "../db/client";
+import { branches, deliveries, notifications, orders, riders, users } from "../db/schema";
+import { MessagingService } from "../messaging/messaging.service";
+
+export type OrderEvent =
+  | "order_placed"
+  | "payment_confirmed"
+  | "packed"
+  | "ready_for_pickup"
+  | "dispatched"
+  | "delivered"
+  | "cancelled";
+
+const MAX_ATTEMPTS = 5;
+
+/**
+ * Order updates by SMS, WhatsApp and email, as chosen on Account > Notifications.
+ * Rows are queued in the same transaction as the status change and sent by a worker
+ * every few seconds, so a slow SMS gateway never holds up checkout or the webhook.
+ */
+@Injectable()
+export class NotificationsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger("Notifications");
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+
+  constructor(
+    @InjectDb() private readonly db: Database,
+    private readonly messaging: MessagingService,
+  ) {}
+
+  onModuleInit() {
+    if (process.env.NOTIFICATIONS_WORKER === "off") return;
+    this.timer = setInterval(() => void this.flush(), 5_000);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** Queues the update on each channel the shopper has switched on. */
+  async queue(tx: DbOrTx, input: { userId: string; orderId: string; event: OrderEvent }): Promise<void> {
+    const [user] = await tx.select().from(users).where(eq(users.id, input.userId));
+    if (!user) return;
+    const channels: string[] = [];
+    if (user.notifySms && user.phone) channels.push("sms");
+    if (user.notifyWhatsapp && user.phone) channels.push("whatsapp");
+    // Email is for receipts: the confirmation of a paid order.
+    if (user.notifyEmail && user.email && input.event === "payment_confirmed") channels.push("email");
+    if (channels.length === 0) return;
+    await tx
+      .insert(notifications)
+      .values(
+        channels.map((channel) => ({ userId: input.userId, orderId: input.orderId, channel, eventType: input.event })),
+      );
+  }
+
+  /** Sends what's pending. Safe to call concurrently; one run at a time. */
+  async flush(): Promise<number> {
+    if (this.running) return 0;
+    this.running = true;
+    let sent = 0;
+    try {
+      const pending = await this.db
+        .select()
+        .from(notifications)
+        .where(and(eq(notifications.status, "pending"), lt(notifications.attempts, MAX_ATTEMPTS)))
+        .orderBy(asc(notifications.createdAt))
+        .limit(50);
+      for (const row of pending) {
+        try {
+          const message = await this.compose(row.eventType as OrderEvent, row.orderId);
+          const [user] = await this.db.select().from(users).where(eq(users.id, row.userId));
+          if (!message || !user) {
+            await this.db.update(notifications).set({ status: "skipped" }).where(eq(notifications.id, row.id));
+            continue;
+          }
+          if (row.channel === "sms" && user.phone) await this.messaging.sms({ to: user.phone, text: message.text });
+          else if (row.channel === "whatsapp" && user.phone)
+            await this.messaging.whatsapp({ to: user.phone, text: message.text });
+          else if (row.channel === "email" && user.email)
+            await this.messaging.email({ to: user.email, subject: message.subject, text: message.text });
+          else {
+            await this.db.update(notifications).set({ status: "skipped" }).where(eq(notifications.id, row.id));
+            continue;
+          }
+          await this.db
+            .update(notifications)
+            .set({ status: "sent", sentAt: new Date(), attempts: row.attempts + 1 })
+            .where(eq(notifications.id, row.id));
+          sent += 1;
+        } catch (error) {
+          const attempts = row.attempts + 1;
+          await this.db
+            .update(notifications)
+            .set({
+              attempts,
+              status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
+              lastError: String(error).slice(0, 255),
+            })
+            .where(eq(notifications.id, row.id));
+          this.logger.warn(`Notification ${row.id} (${row.channel}) failed: ${String(error)}`);
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+    return sent;
+  }
+
+  private async compose(event: OrderEvent, orderId: string | null): Promise<{ subject: string; text: string } | null> {
+    if (!orderId) return null;
+    const [order] = await this.db.select().from(orders).where(eq(orders.id, orderId));
+    if (!order) return null;
+    const n = order.orderNumber;
+    const total = formatNaira(nairaToKobo(order.totalAmount));
+    switch (event) {
+      case "order_placed":
+        return {
+          subject: `Order ${n} is in`,
+          text: `Sidi and Sons: order ${n} (${total}) is in. We'll text you as it's packed and on its way.`,
+        };
+      case "payment_confirmed":
+        return {
+          subject: `Receipt for order ${n}`,
+          text: `Sidi and Sons: we've received your payment of ${total} for order ${n}. Our team is picking your items now.`,
+        };
+      case "packed":
+        return {
+          subject: `Order ${n} is packed`,
+          text: `Sidi and Sons: order ${n} is packed and waiting for a rider.`,
+        };
+      case "ready_for_pickup": {
+        const [branch] = await this.db.select().from(branches).where(eq(branches.id, order.branchId));
+        const where = branch ? [branch.name, branch.area, branch.city].filter(Boolean).join(", ") : "the store";
+        return {
+          subject: `Order ${n} is ready for pickup`,
+          text: `Sidi and Sons: order ${n} is ready for pickup at ${where}. Bring your order number.`,
+        };
+      }
+      case "dispatched": {
+        const [rider] = await this.db
+          .select({ name: users.fullName, phone: riders.phone })
+          .from(deliveries)
+          .innerJoin(riders, eq(riders.id, deliveries.riderId))
+          .innerJoin(users, eq(users.id, riders.userId))
+          .where(eq(deliveries.orderId, order.id));
+        const who = rider ? ` with ${rider.name.split(" ")[0]} (${displayPhone(rider.phone)})` : "";
+        return { subject: `Order ${n} is on the way`, text: `Sidi and Sons: order ${n} is on the way${who}.` };
+      }
+      case "delivered":
+        return {
+          subject: `Order ${n} was ${order.fulfillmentType === "pickup" ? "collected" : "delivered"}`,
+          text: `Sidi and Sons: order ${n} was ${order.fulfillmentType === "pickup" ? "collected" : "delivered"}. Thank you for shopping with us.`,
+        };
+      case "cancelled":
+        return {
+          subject: `Order ${n} was cancelled`,
+          text: `Sidi and Sons: order ${n} was cancelled. Any payment taken will be refunded to you within 5 working days.`,
+        };
+      default:
+        return null;
+    }
+  }
+
+  /** For tests: everything queued for an order. */
+  forOrder(orderIds: string[]) {
+    return this.db.select().from(notifications).where(inArray(notifications.orderId, orderIds));
+  }
+}
+
+@Global()
+@Module({ providers: [NotificationsService], exports: [NotificationsService] })
+export class NotificationsModule {}

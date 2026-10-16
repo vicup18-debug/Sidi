@@ -4,6 +4,9 @@ import "@fontsource-variable/plus-jakarta-sans";
 import "./globals.css";
 import { CartProvider } from "@/lib/cart";
 import { SavedProvider } from "@/lib/saved";
+import { SessionProvider } from "@/lib/session";
+import { safely } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 export const metadata: Metadata = {
   title: {
@@ -20,16 +23,21 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export const dynamic = "force-dynamic";
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const me = await safely(serverApi.me());
   return (
     <html lang="en-NG">
       <body>
         <a className="skip-link" href="#main">
           Skip to content
         </a>
-        <CartProvider>
-          <SavedProvider>{children}</SavedProvider>
-        </CartProvider>
+        <SessionProvider initialShopper={me?.shopper ?? null}>
+          <CartProvider>
+            <SavedProvider>{children}</SavedProvider>
+          </CartProvider>
+        </SessionProvider>
       </body>
     </html>
   );

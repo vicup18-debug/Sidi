@@ -1,7 +1,13 @@
-import { Controller, Get, Module } from "@nestjs/common";
+import { Controller, Get, Module, type MiddlewareConsumer, type NestModule } from "@nestjs/common";
 import { DatabaseModule } from "./db/database.module";
+import { MessagingModule } from "./messaging/messaging.service";
+import { NotificationsModule } from "./notifications/notifications.service";
+import { AuthModule } from "./auth/auth.module";
+import { SessionMiddleware } from "./auth/session";
 import { CatalogModule } from "./catalog/catalog.module";
 import { CheckoutModule } from "./checkout/checkout.module";
+import { AccountModule } from "./account/account.module";
+import { OrdersModule } from "./orders/orders.module";
 
 @Controller("health")
 class HealthController {
@@ -12,7 +18,20 @@ class HealthController {
 }
 
 @Module({
-  imports: [DatabaseModule, CatalogModule, CheckoutModule],
+  imports: [
+    DatabaseModule,
+    MessagingModule,
+    NotificationsModule,
+    AuthModule,
+    CatalogModule,
+    CheckoutModule,
+    AccountModule,
+    OrdersModule,
+  ],
   controllers: [HealthController],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(SessionMiddleware).forRoutes("*");
+  }
+}

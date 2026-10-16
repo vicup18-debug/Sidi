@@ -2,12 +2,12 @@
 
 Online grocery platform for Sidi and Sons: a shopper storefront, a backend API and a shared design system, built from the Figma file (Soma concept > Sidi & Sons). Built by Soma Concepts Global Digital Solutions Limited.
 
-| Package           | What it is                                                                                          |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
-| `apps/web`        | Shopper storefront, Next.js 15 (App Router). Home, aisles, search, saved items, checkout, tracking. |
-| `apps/api`        | REST API, NestJS 11 + Drizzle ORM + PostgreSQL. Catalogue, pricing, coupons, orders, `/api/v1`.     |
-| `packages/ui`     | Design system: tokens and React components from the Figma file (buttons, fields, product card, …).  |
-| `packages/shared` | Types and money/pricing/delivery logic used by both the storefront and the API, with unit tests.    |
+| Package           | What it is                                                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`        | Shopper storefront, Next.js 15 (App Router): all 30 screens in `docs/design/README.md`.                              |
+| `apps/api`        | REST API, NestJS 11 + Drizzle ORM + PostgreSQL: sign-in, catalogue, checkout, payments, orders, account (`/api/v1`). |
+| `packages/ui`     | Design system: tokens and React components from the Figma file (buttons, fields, product card, …).                   |
+| `packages/shared` | Types and money/pricing/delivery logic used by both the storefront and the API, with unit tests.                     |
 
 ## Run it locally
 
@@ -23,7 +23,18 @@ pnpm db:migrate && pnpm db:seed              # schema + the catalogue from the d
 pnpm dev                                     # web on :3000, API on :4000
 ```
 
-Open http://localhost:3000. The seed creates the design's demo shopper, Ada Okafor (0803 123 4567), with two saved addresses, a delivered order (feeds "Buy again") and order SS-1042 on its way.
+Open http://localhost:3000. The seed creates the design's demo shopper, Ada Okafor, with two saved addresses, seven saved items, a saved Visa card, order SS-1043 being prepared, SS-1042 on its way with rider Musa, and delivered orders.
+
+## Signing in
+
+Shoppers sign in with their phone number and a 6-digit SMS code, or with email and password, or with Google.
+
+- **Demo shopper:** sign in with `ada.okafor@gmail.com` and password `SidiDemo2026!` (development seed only), or with 0803 123 4567 and a code.
+- **Codes without SMS:** with `AUTH_EXPOSE_CODES="true"` in `apps/api/.env` (development only; ignored in production) the code shows under the code boxes. Without Termii and Resend keys, every SMS, WhatsApp message and email (including password-reset links) is printed in the API's terminal.
+- **Real messages:** `TERMII_API_KEY` and `TERMII_SENDER_ID` (SMS and WhatsApp, [Termii](https://termii.com)); `RESEND_API_KEY` and `EMAIL_FROM` ([Resend](https://resend.com)).
+- **Google:** create an OAuth web client in Google Cloud Console (authorised JavaScript origin: the storefront address) and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Until then the button says Google sign-in isn't set up.
+- **Production:** set `AUTH_SECRET` to a long random string, and `COOKIE_DOMAIN` (for example `.sidiandsons.com`) so the storefront and API share the sign-in cookie.
+- **Staff:** set `SEED_STAFF_EMAIL` and `SEED_STAFF_PASSWORD` before `pnpm db:seed` to create a store manager, who can move orders along (packed, dispatched to a rider, ready for pickup, delivered, cancelled) with `POST /api/v1/staff/orders/SS-1042/status` until the admin dashboard is designed.
 
 ## Payments (Paystack)
 
@@ -46,7 +57,7 @@ Without a key, orders are saved as awaiting payment and checkout skips the payme
 ```bash
 pnpm build && pnpm typecheck     # everything compiles
 pnpm test                        # shared pricing tests (figures from the Figma checkout)
-pnpm test:e2e                    # API and payment tests; needs the seeded API running against the fake Paystack (see CI)
+pnpm test:e2e                    # API, payment and screen tests (117 checks); needs the seeded API running against the fake Paystack (see CI)
 pnpm format:check
 ```
 

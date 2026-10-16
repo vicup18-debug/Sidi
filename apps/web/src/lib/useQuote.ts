@@ -24,6 +24,7 @@ export function useQuote(checkout: CheckoutState & { ready: boolean }, savedAddr
     lines: cart.lines.map((line) => [line.variantId, line.quantity]),
     coupon: cart.coupon?.code,
     fulfillment: checkout.fulfillment,
+    branch: checkout.fulfillment === "pickup" ? checkout.pickupBranch?.id : null,
     address: address && [address.latitude, address.longitude, address.area, address.city],
   });
 
@@ -35,6 +36,7 @@ export function useQuote(checkout: CheckoutState & { ready: boolean }, savedAddr
       storeApi
         .quote({
           fulfillmentType: checkout.fulfillment,
+          branchId: checkout.fulfillment === "pickup" ? checkout.pickupBranch?.id : undefined,
           lines: cart.lines.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
           couponCode: cart.coupon?.code,
           address:

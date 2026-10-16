@@ -66,8 +66,10 @@ export function PaymentResult() {
       cleared.current = true;
       clear();
       reset();
+      // "Order confirmed" lives in the shop layout; the reference lets guests see it too.
+      if (reference) router.replace(`/order-confirmed?reference=${encodeURIComponent(reference)}`);
     }
-  }, [paid, cart.ready, checkout.ready, clear, reset]);
+  }, [paid, cart.ready, checkout.ready, clear, reset, reference, router]);
 
   const retry = async () => {
     if (!status) return;

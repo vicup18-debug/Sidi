@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import {
   computeTotals,
   deliveryFeeForDistance,
@@ -7,27 +7,24 @@ import {
   isDeliverable,
   koboToNaira,
   nairaToKobo,
+  normalisePhone,
   roundKm,
-  DELIVERY_ETA_MINUTES,
-  DELIVERY_STEPS,
-  type ActiveOrderDto,
   type CouponDto,
   type CouponRule,
   type LatLng,
   type OrderDto,
   type QuoteDto,
-  type SavedAddressDto,
-  type ShopperDto,
 } from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database, DbOrTx } from "../db/client";
 import {
   addresses,
+  branches,
   deliveries,
   inventory,
   nextOrderNumberSql,
-  notifications,
   orderItems,
+  orderStatusEvents,
   orders,
   productVariants,
   promotions,
@@ -36,8 +33,10 @@ import {
 import { CatalogService } from "../catalog/catalog.service";
 import { PaymentsService } from "../payments/payments.service";
 import { assetUrl } from "../common/assets";
-import { normalisePhone } from "../common/shopper";
+import { NotificationsService } from "../notifications/notifications.service";
+import type { SessionUser } from "../auth/session";
 import { areaCentre, DELIVERY_AREAS } from "./areas";
+import { pickupBranches } from "./branches";
 import type { CreateOrderInput, QuoteInput } from "./checkout.schemas";
 
 const COUPON_ERRORS: Record<string, string> = {
@@ -62,16 +61,11 @@ export class CheckoutService {
     @InjectDb() private readonly db: Database,
     private readonly catalog: CatalogService,
     private readonly payments: PaymentsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   listAreas(): { city: string; areas: string[] }[] {
     return Object.entries(DELIVERY_AREAS).map(([city, areas]) => ({ city, areas: Object.keys(areas).sort() }));
-  }
-
-  async shopperIdForPhone(phone: string | null): Promise<string | null> {
-    if (!phone) return null;
-    const [user] = await this.db.select({ id: users.id }).from(users).where(eq(users.phone, phone));
-    return user?.id ?? null;
   }
 
   /** Looks a code up and checks the rules that don't depend on the basket. */
@@ -111,7 +105,20 @@ export class CheckoutService {
   }
 
   async quote(input: QuoteInput, shopperId?: string | null, db: DbOrTx = this.db): Promise<QuoteResult> {
-    const branch = await this.catalog.resolveBranch(input.branchId, db);
+    // Delivery always leaves from the delivery store; pickup is priced and stocked at the chosen branch.
+    let pickupBranchId = input.fulfillmentType === "pickup" ? input.branchId : undefined;
+    if (input.fulfillmentType === "pickup" && !pickupBranchId) {
+      const [first] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.isActive, true), eq(branches.offersPickup, true)))
+        .limit(1);
+      pickupBranchId = first?.id;
+    }
+    const branch = await this.catalog.resolveBranch(pickupBranchId, db);
+    if (input.fulfillmentType === "pickup" && input.branchId && !branch.offersPickup) {
+      throw new UnprocessableEntityException("That branch doesn't offer pickup. Choose another one.");
+    }
 
     const variantIds = input.lines.map((line) => line.variantId);
     const variants = await db.query.productVariants.findMany({
@@ -199,20 +206,34 @@ export class CheckoutService {
     };
   }
 
-  async createOrder(input: CreateOrderInput): Promise<OrderDto> {
+  async createOrder(input: CreateOrderInput, signedIn: SessionUser | null): Promise<OrderDto> {
     const phone = normalisePhone(input.customer.phone);
     if (!phone) throw new UnprocessableEntityException("Enter a valid Nigerian phone number.");
     if (input.fulfillmentType === "delivery" && !input.address && !input.addressId) {
       throw new UnprocessableEntityException("Choose a delivery address.");
     }
+    if (input.addressId && !signedIn) throw new UnprocessableEntityException("Sign in to use a saved address.");
 
     const placed = await this.db.transaction(async (tx) => {
-      // Guest checkout: the phone number identifies the shopper until SMS login exists.
-      await tx
-        .insert(users)
-        .values({ phone, fullName: input.customer.fullName, email: input.customer.email })
-        .onConflictDoNothing({ target: users.phone });
-      const [user] = await tx.select().from(users).where(eq(users.phone, phone));
+      let user: typeof users.$inferSelect | undefined;
+      if (signedIn) {
+        user = signedIn;
+        // Signed in with Google, no number yet: keep the checkout number on the account.
+        if (!signedIn.phone) {
+          const [taken] = await tx.select({ id: users.id }).from(users).where(eq(users.phone, phone));
+          if (!taken) {
+            [user] = await tx.update(users).set({ phone }).where(eq(users.id, signedIn.id)).returning();
+          }
+        }
+      } else {
+        // Guest checkout: the order belongs to the phone number. Signing in with that number
+        // (an SMS code proves it's theirs) shows the order in their account.
+        await tx
+          .insert(users)
+          .values({ phone, fullName: input.customer.fullName, email: input.customer.email })
+          .onConflictDoNothing({ target: users.phone });
+        [user] = await tx.select().from(users).where(eq(users.phone, phone));
+      }
       if (!user) throw new ConflictException("Could not create your account, please try again.");
 
       let addressId: string | null = null;
@@ -222,7 +243,7 @@ export class CheckoutService {
           const [saved] = await tx
             .select()
             .from(addresses)
-            .where(and(eq(addresses.id, input.addressId), eq(addresses.userId, user.id)));
+            .where(and(eq(addresses.id, input.addressId), eq(addresses.userId, user.id), isNull(addresses.archivedAt)));
           if (!saved) throw new NotFoundException("Address not found");
           addressId = saved.id;
           destination = {
@@ -233,7 +254,8 @@ export class CheckoutService {
           };
         } else if (input.address) {
           const { isDefault, phone: recipientPhone, latitude, longitude, ...rest } = input.address;
-          if (isDefault) await tx.update(addresses).set({ isDefault: false }).where(eq(addresses.userId, user.id));
+          const userId = user.id;
+          if (isDefault) await tx.update(addresses).set({ isDefault: false }).where(eq(addresses.userId, userId));
           const [created] = await tx
             .insert(addresses)
             .values({
@@ -284,8 +306,9 @@ export class CheckoutService {
       if (!order) throw new ConflictException("Could not create the order, please try again.");
 
       await tx.insert(orderItems).values(
-        quote.lines.map((line) => ({
+        quote.lines.map((line, position) => ({
           orderId: order.id,
+          position,
           productVariantId: line.variantId,
           productNameSnapshot: line.name,
           quantity: line.quantity,
@@ -296,9 +319,11 @@ export class CheckoutService {
       if (input.fulfillmentType === "delivery") {
         await tx.insert(deliveries).values({ orderId: order.id });
       }
-      await tx
-        .insert(notifications)
-        .values({ userId: user.id, orderId: order.id, channel: "sms", eventType: "order_placed" });
+      await tx.insert(orderStatusEvents).values({ orderId: order.id, status: "pending_payment" });
+      if (!this.payments.enabled) {
+        // No payment step: tell the shopper the order is in. With Paystack on, they hear once it's paid.
+        await this.notifications.queue(tx, { userId: user.id, orderId: order.id, event: "order_placed" });
+      }
 
       return { order, user, total: quote.total };
     });
@@ -326,163 +351,30 @@ export class CheckoutService {
     };
   }
 
-  async shopper(phone: string): Promise<ShopperDto | null> {
-    const user = await this.db.query.users.findFirst({
-      where: eq(users.phone, phone),
-      with: { addresses: { where: eq(addresses.isDefault, true), limit: 1 } },
-    });
-    if (!user) return null;
-    const names = user.fullName.trim().split(/\s+/);
-    const initials = names
-      .slice(0, 2)
-      .map((name) => name[0]?.toUpperCase() ?? "")
-      .join("");
-    const address = user.addresses[0];
-    return {
-      id: user.id,
-      fullName: user.fullName,
-      firstName: names[0] ?? user.fullName,
-      phone: user.phone,
-      initials,
-      defaultAddressLabel: address?.label ?? null,
-      defaultAddressArea: address?.area ?? null,
-    };
-  }
-
-  async addresses(phone: string): Promise<SavedAddressDto[]> {
-    const shopperId = await this.shopperIdForPhone(phone);
-    if (!shopperId) return [];
-    const rows = await this.db
-      .select()
-      .from(addresses)
-      .where(eq(addresses.userId, shopperId))
-      .orderBy(desc(addresses.isDefault), asc(addresses.createdAt));
-    return rows.map((address) => ({
-      id: address.id,
-      label: address.label ?? "Other",
-      name: address.name,
-      fullName: address.fullName,
-      phone: address.phone,
-      line1: address.line1,
-      area: address.area,
-      city: address.city,
-      state: address.state,
-      landmark: address.landmark,
-      latitude: address.latitude ? Number(address.latitude) : null,
-      longitude: address.longitude ? Number(address.longitude) : null,
-      isDefault: address.isDefault,
-    }));
-  }
-
-  async activeOrder(phone: string): Promise<ActiveOrderDto | null> {
-    const shopperId = await this.shopperIdForPhone(phone);
-    if (!shopperId) return null;
-    const order = await this.db.query.orders.findFirst({
-      where: and(
-        eq(orders.userId, shopperId),
-        inArray(orders.status, ["pending_payment", "paid", "packed", "dispatched"]),
-      ),
-      orderBy: desc(orders.createdAt),
-      with: { delivery: true },
-    });
-    if (!order) return null;
-    return describeActiveOrder(order, new Date());
-  }
-
-  async trackOrder(phone: string, orderNumber: string): Promise<TrackedOrder | null> {
-    const shopperId = await this.shopperIdForPhone(phone);
-    if (!shopperId) return null;
-    const order = await this.db.query.orders.findFirst({
-      where: and(eq(orders.userId, shopperId), eq(orders.orderNumber, orderNumber)),
-      with: { delivery: true, items: true },
-    });
-    if (!order) return null;
-    return {
-      ...describeActiveOrder(order, new Date()),
-      placedAt: order.createdAt.toISOString(),
-      total: nairaToKobo(order.totalAmount),
-      items: order.items.map((item) => ({
-        name: item.productNameSnapshot,
-        quantity: item.quantity,
-        lineTotal: nairaToKobo(item.lineTotal),
-      })),
-      paymentReference: order.status === "pending_payment" ? await this.payments.latestReference(order.id) : null,
-    };
-  }
-}
-
-/** Read-only order lookup for the tracking page; only the order's own shopper can see it. */
-export interface TrackedOrder extends ActiveOrderDto {
-  placedAt: string;
-  total: number;
-  items: { name: string; quantity: number; lineTotal: number }[];
-  paymentReference: string | null;
-}
-
-type OrderWithDelivery = typeof orders.$inferSelect & { delivery: typeof deliveries.$inferSelect | null };
-
-export function describeActiveOrder(order: OrderWithDelivery, now: Date): ActiveOrderDto {
-  const base = {
-    orderNumber: order.orderNumber,
-    fulfillmentType: order.fulfillmentType,
-    status: order.status,
-    totalSteps: order.fulfillmentType === "delivery" ? DELIVERY_STEPS.length : 4,
-  };
-  const n = order.orderNumber;
-  switch (order.status) {
-    case "delivered":
-      return {
-        ...base,
-        currentStep: base.totalSteps - 1,
-        headline: `Order ${n} was ${order.fulfillmentType === "delivery" ? "delivered" : "collected"}`,
-        detail: "Thanks for shopping with Sidi and Sons.",
-      };
-    case "cancelled":
-    case "failed":
-      return {
-        ...base,
-        currentStep: 0,
-        headline: `Order ${n} was cancelled`,
-        detail: "Any payment taken will be refunded.",
-      };
-    case "pending_payment":
-      return {
-        ...base,
-        currentStep: 1, // "Payment confirmed" is the step in progress
-        headline: `Order ${n} is waiting for payment`,
-        detail: "Complete payment and we'll start packing.",
-      };
-    case "paid":
-      return {
-        ...base,
-        currentStep: 2, // paid; packing is in progress
-        headline: `Order ${n} is confirmed`,
-        detail: "We'll start packing it shortly.",
-      };
-    case "packed":
-      return order.fulfillmentType === "pickup"
-        ? {
-            ...base,
-            currentStep: 3,
-            headline: `Order ${n} is ready for pickup`,
-            detail: "Show your order number at the store.",
-          }
-        : { ...base, currentStep: 3, headline: `Order ${n} is packed`, detail: "Waiting for a rider to collect it." };
-    default: {
-      const pickedUp = order.delivery?.pickedUpAt ?? order.updatedAt;
-      const time = pickedUp
-        .toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Lagos" })
-        .replace(/\s/g, "")
-        .toLowerCase();
-      const travelled = Math.floor((now.getTime() - pickedUp.getTime()) / 60_000);
-      const remaining = Math.max(5, DELIVERY_ETA_MINUTES.min - 10 - travelled);
-      const enRoute = order.delivery?.status === "en_route";
-      return {
-        ...base,
-        currentStep: enRoute ? 4 : 3,
-        headline: enRoute ? `Order ${n} is on the way` : `Order ${n} is with your rider`,
-        detail: `Handed to rider at ${time}. Arriving in about ${remaining} minutes.`,
-      };
+  async pickupBranches(user: SessionUser | null, from: { addressId?: string; latitude?: number; longitude?: number }) {
+    let origin: LatLng | null = null;
+    if (from.latitude !== undefined && from.longitude !== undefined) {
+      origin = { latitude: from.latitude, longitude: from.longitude };
+    } else if (from.addressId && user) {
+      const [address] = await this.db
+        .select()
+        .from(addresses)
+        .where(and(eq(addresses.id, from.addressId), eq(addresses.userId, user.id)));
+      if (address?.latitude && address.longitude) {
+        origin = { latitude: Number(address.latitude), longitude: Number(address.longitude) };
+      } else if (address) {
+        origin = areaCentre(address.city, address.area ?? undefined);
+      }
+    } else if (user) {
+      const [address] = await this.db
+        .select()
+        .from(addresses)
+        .where(and(eq(addresses.userId, user.id), eq(addresses.isDefault, true)));
+      if (address?.latitude && address.longitude) {
+        origin = { latitude: Number(address.latitude), longitude: Number(address.longitude) };
+      }
     }
+    const rows = await this.db.select().from(branches).where(eq(branches.isActive, true));
+    return pickupBranches(rows, origin, new Date());
   }
 }

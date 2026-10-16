@@ -419,9 +419,23 @@
 }
 .modalFooter {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--space-3);
   padding-top: var(--space-1);
+}
+/* "Delete this address": a text link, never a red button. */
+.deleteLink {
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-error);
+  font: 500 14px/20px var(--font-body);
+  cursor: pointer;
+}
+.deleteLink:hover {
+  text-decoration: underline;
 }
 .locationStatus {
   color: var(--color-text-secondary);

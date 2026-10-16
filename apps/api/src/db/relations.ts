@@ -6,29 +6,59 @@ import {
   deliveries,
   inventory,
   orderItems,
+  orderStatusEvents,
   orders,
   payments,
+  productImages,
   productVariants,
   products,
+  promotions,
+  riders,
+  savedCards,
+  savedItems,
+  sessions,
   users,
 } from "./schema";
 
 export const usersRelations = relations(users, ({ many }) => ({
   addresses: many(addresses),
   orders: many(orders),
+  sessions: many(sessions),
+  savedItems: many(savedItems),
+  savedCards: many(savedCards),
+}));
+
+export const sessionsRelations = relations(sessions, ({ one }) => ({
+  user: one(users, { fields: [sessions.userId], references: [users.id] }),
+}));
+
+export const savedItemsRelations = relations(savedItems, ({ one }) => ({
+  user: one(users, { fields: [savedItems.userId], references: [users.id] }),
+  product: one(products, { fields: [savedItems.productId], references: [products.id] }),
+}));
+
+export const savedCardsRelations = relations(savedCards, ({ one }) => ({
+  user: one(users, { fields: [savedCards.userId], references: [users.id] }),
 }));
 
 export const addressesRelations = relations(addresses, ({ one }) => ({
   user: one(users, { fields: [addresses.userId], references: [users.id] }),
 }));
 
-export const categoriesRelations = relations(categories, ({ many }) => ({
+export const categoriesRelations = relations(categories, ({ one, many }) => ({
+  parent: one(categories, { fields: [categories.parentId], references: [categories.id], relationName: "tree" }),
+  children: many(categories, { relationName: "tree" }),
   products: many(products),
 }));
 
 export const productsRelations = relations(products, ({ one, many }) => ({
   category: one(categories, { fields: [products.categoryId], references: [categories.id] }),
   variants: many(productVariants),
+  images: many(productImages),
+}));
+
+export const productImagesRelations = relations(productImages, ({ one }) => ({
+  product: one(products, { fields: [productImages.productId], references: [products.id] }),
 }));
 
 export const productVariantsRelations = relations(productVariants, ({ one, many }) => ({
@@ -43,9 +73,17 @@ export const inventoryRelations = relations(inventory, ({ one }) => ({
 
 export const ordersRelations = relations(orders, ({ one, many }) => ({
   user: one(users, { fields: [orders.userId], references: [users.id] }),
+  branch: one(branches, { fields: [orders.branchId], references: [branches.id] }),
+  address: one(addresses, { fields: [orders.addressId], references: [addresses.id] }),
   items: many(orderItems),
   delivery: one(deliveries, { fields: [orders.id], references: [deliveries.orderId] }),
   payments: many(payments),
+  events: many(orderStatusEvents),
+  promotion: one(promotions, { fields: [orders.promotionId], references: [promotions.id] }),
+}));
+
+export const orderStatusEventsRelations = relations(orderStatusEvents, ({ one }) => ({
+  order: one(orders, { fields: [orderStatusEvents.orderId], references: [orders.id] }),
 }));
 
 export const paymentsRelations = relations(payments, ({ one }) => ({
@@ -59,4 +97,9 @@ export const orderItemsRelations = relations(orderItems, ({ one }) => ({
 
 export const deliveriesRelations = relations(deliveries, ({ one }) => ({
   order: one(orders, { fields: [deliveries.orderId], references: [orders.id] }),
+  rider: one(riders, { fields: [deliveries.riderId], references: [riders.id] }),
+}));
+
+export const ridersRelations = relations(riders, ({ one }) => ({
+  user: one(users, { fields: [riders.userId], references: [users.id] }),
 }));

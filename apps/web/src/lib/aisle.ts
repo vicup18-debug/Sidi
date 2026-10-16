@@ -4,6 +4,7 @@ import type { ProductFilters } from "./api";
 export const PAGE_SIZE = 15;
 
 export const SORTS: { value: ProductSort; label: string }[] = [
+  { value: "relevance", label: "Most relevant" },
   { value: "featured", label: "Most popular" },
   { value: "biggest_discount", label: "Biggest discount" },
   { value: "price_asc", label: "Price: low to high" },
@@ -30,15 +31,23 @@ export interface AisleBase {
 
 type Params = { get(name: string): string | null };
 
-/** Turns a page's fixed filters plus its URL (?sort, ?price, ?inStock, ?category) into an API query. */
+/** Sort options for a page: "Most relevant" only makes sense with a search. */
+export function sortsFor(base: AisleBase) {
+  return base.q ? SORTS : SORTS.filter((option) => option.value !== "relevance");
+}
+
+/** Turns a page's fixed filters plus its URL (?sort, ?price, ?inStock, ?category, ?brand) into an API query. */
 export function aisleFilters(base: AisleBase, params: Params, chipsNavigate: boolean): ProductFilters {
   const sort = (params.get("sort") as ProductSort | null) ?? base.defaultSort;
   const band = PRICE_BANDS.find((option) => option.value === (params.get("price") ?? "any"));
   const chipCategory = chipsNavigate ? undefined : (params.get("category") ?? undefined);
+  const brand = params.get("brand");
   return {
     deals: base.deals,
     q: base.q,
-    category: base.category ?? chipCategory,
+    category: base.category,
+    chip: chipCategory,
+    brands: brand ? [brand] : undefined,
     sort,
     inStock: params.get("inStock") === "1",
     minPrice: band?.min,
