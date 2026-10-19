@@ -27,10 +27,13 @@ import styles from "./riders.module.css";
 
 type Range = "today" | "7d" | "30d";
 
-/** "Admin: Riders" and "Add rider". */
+/**
+ * "Admin: Riders" and "Add rider". Sidi and Sons has no riders of its own: every rider comes
+ * from a dispatch company, booked by phone or WhatsApp and assigned on the order.
+ */
 export default function RidersPage() {
   const { branch, session } = useAdmin();
-  const [tab, setTab] = useState<"in_house" | "third_party">("in_house");
+  const [company, setCompany] = useState("all");
   const [range, setRange] = useState<Range>("today");
   const [editing, setEditing] = useState<AdminRiderRow | "new" | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -38,17 +41,6 @@ export default function RidersPage() {
   const [error, setError] = useState<string | null>(null);
   const { data, error: loadError, reload } = useLoad(() => api.riders(range, branch), `${range}:${branch}`);
 
-  const handIn = async (row: AdminRiderRow) => {
-    setMenu(null);
-    setError(null);
-    try {
-      const result = await api.cashHandIn(row.id);
-      setNotice(`${row.name.split(" ")[0]} handed in ${formatNaira(result.amount)} cash.`);
-      await reload();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "That didn't work.");
-    }
-  };
   const toggleOffers = async (row: AdminRiderRow) => {
     setMenu(null);
     await api
@@ -57,14 +49,19 @@ export default function RidersPage() {
     await reload();
   };
 
-  const rows = data ? (tab === "in_house" ? data.inHouse : data.thirdParty) : [];
+  const all = data?.riders ?? [];
+  const rows = company === "all" ? all : all.filter((row) => (row.provider ?? "") === company);
   const rangeWord = range === "today" ? "Today" : range === "7d" ? "7 days" : "30 days";
+  const companies = (data?.providers ?? []).map((name) => ({
+    name,
+    riders: all.filter((row) => row.provider === name),
+  }));
 
   return (
     <>
       <PageHeader
         title="Riders"
-        subtitle="One shared pool of in-house riders across all branches, plus third-party riders when it gets busy."
+        subtitle="Riders from your dispatch companies. Book one by phone or WhatsApp, then assign them on the order."
         actions={
           <Button
             variant="brand"
@@ -78,10 +75,10 @@ export default function RidersPage() {
       />
       {data && (
         <Stats>
-          <Stat label="On duty now" value={data.stats.onDuty} />
           <Stat label="Available" value={data.stats.available} tone="success" />
           <Stat label="On a delivery" value={data.stats.onDelivery} tone="warning" />
-          <Stat label="Third-party deliveries today" value={data.stats.thirdPartyToday} />
+          <Stat label="Deliveries today" value={data.stats.deliveriesToday} />
+          <Stat label="Rider fees today" value={formatNaira(data.stats.feesToday)} />
         </Stats>
       )}
       {(loadError || error) && <ErrorNote>{loadError ?? error}</ErrorNote>}
@@ -94,12 +91,15 @@ export default function RidersPage() {
         <Card flush className={styles.grow}>
           <div className={table.toolbar}>
             <ChipTabs
-              label="Rider type"
-              value={tab}
-              onChange={setTab}
+              label="Dispatch company"
+              value={company}
+              onChange={setCompany}
               options={[
-                { value: "in_house", label: `In-house (${data?.inHouse.length ?? 0})` },
-                { value: "third_party", label: `Third-party (${data?.thirdParty.length ?? 0})` },
+                { value: "all", label: `All (${all.length})` },
+                ...companies.map((entry) => ({
+                  value: entry.name,
+                  label: `${entry.name} (${entry.riders.length})`,
+                })),
               ]}
             />
             <SelectChip
@@ -120,9 +120,9 @@ export default function RidersPage() {
               <thead>
                 <tr>
                   <th>Rider</th>
-                  <th style={{ width: 130 }}>Status</th>
+                  <th style={{ width: 150 }}>Status</th>
                   <th>Current order</th>
-                  <th style={{ width: 90 }}>{rangeWord}</th>
+                  <th style={{ width: 80 }}>{rangeWord}</th>
                   <th style={{ width: 90 }}>Avg time</th>
                   <th style={{ width: 24 }}>
                     <span className="visually-hidden">Actions</span>
@@ -132,7 +132,7 @@ export default function RidersPage() {
               <tbody>
                 {rows.length === 0 && (
                   <tr className={table.empty}>
-                    <td colSpan={6}>No riders here yet. Add one to start assigning deliveries.</td>
+                    <td colSpan={6}>No riders here yet. Add the riders your dispatch companies send you.</td>
                   </tr>
                 )}
                 {rows.map((row) => (
@@ -142,32 +142,32 @@ export default function RidersPage() {
                         <Avatar name={row.name} />
                         <span className={table.two}>
                           <span>{row.name}</span>
-                          <span>{formatPhone(row.phone)}</span>
+                          <span>{[formatPhone(row.phone), row.provider].filter(Boolean).join(" · ")}</span>
                         </span>
                       </span>
                     </td>
                     <td>
-                      <StatusBadge
-                        label={row.statusLabel}
-                        tone={
-                          row.status === "available" ? "success" : row.status === "on_delivery" ? "warning" : "neutral"
-                        }
-                      />
+                      <span className={styles.status}>
+                        <StatusBadge
+                          label={row.statusLabel}
+                          tone={
+                            row.status === "available"
+                              ? "success"
+                              : row.status === "on_delivery"
+                                ? "warning"
+                                : "neutral"
+                          }
+                        />
+                        {row.inApp && <span className={styles.inApp}>In the rider app</span>}
+                      </span>
                     </td>
                     <td>
-                      {row.currentOrder || row.cashHeld > 0 ? (
+                      {row.currentOrder && (
                         <span className={table.two}>
-                          <span>{row.currentOrder?.title ?? ""}</span>
-                          <span>
-                            {[
-                              row.currentOrder?.detail,
-                              row.cashHeld > 0 ? `Holds ${formatNaira(row.cashHeld)} cash` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
+                          <span>{row.currentOrder.title}</span>
+                          <span>{row.currentOrder.detail}</span>
                         </span>
-                      ) : null}
+                      )}
                     </td>
                     <td>{row.today}</td>
                     <td>{row.avgMinutes !== null ? `${row.avgMinutes} min` : ""}</td>
@@ -189,13 +189,6 @@ export default function RidersPage() {
                                 Edit rider
                               </button>
                             </li>
-                            {row.cashHeld > 0 && (
-                              <li>
-                                <button type="button" role="menuitem" onClick={() => void handIn(row)}>
-                                  Confirm cash hand-in ({formatNaira(row.cashHeld)})
-                                </button>
-                              </li>
-                            )}
                             <li>
                               <button type="button" role="menuitem" onClick={() => void toggleOffers(row)}>
                                 {row.canBeOffered ? "Stop offering orders" : "Start offering orders"}
@@ -216,20 +209,25 @@ export default function RidersPage() {
             </table>
           )}
         </Card>
-        <Card title="Third-party riders" className={styles.side}>
+        <Card title="Dispatch companies" className={styles.side}>
           <p className={styles.fine}>
-            Freelance riders we call when our own riders are busy. Paid per delivery. Customers see the same tracking.
+            Riders are booked from these companies by phone or WhatsApp and paid per delivery. Each rider gets an SMS
+            with the pickup and drop-off, and can update the delivery in the rider app. Customers see the same tracking.
           </p>
           <ul className={styles.tp}>
-            {data?.thirdPartySummary.map((rider) => {
-              const row = data.thirdParty.find((r) => r.id === rider.id);
+            {companies.map((entry) => {
+              const today = entry.riders.reduce((sum, row) => sum + row.today, 0);
+              const free = entry.riders.filter((row) => row.status === "available").length;
               return (
-                <li key={rider.id}>
-                  <button type="button" className={styles.tpCard} onClick={() => row && setEditing(row)}>
+                <li key={entry.name}>
+                  <button type="button" className={styles.tpCard} onClick={() => setCompany(entry.name)}>
                     <Truck aria-hidden strokeWidth={2} />
                     <span className={styles.tpText}>
-                      <strong>{rider.name}</strong>
-                      <span>{rider.detail}</span>
+                      <strong>{entry.name}</strong>
+                      <span>
+                        {entry.riders.length} {entry.riders.length === 1 ? "rider" : "riders"} · {free} available ·{" "}
+                        {today} {rangeWord.toLowerCase() === "today" ? "today" : `in ${rangeWord.toLowerCase()}`}
+                      </span>
                     </span>
                   </button>
                 </li>
@@ -237,14 +235,15 @@ export default function RidersPage() {
             })}
           </ul>
           <Button variant="tonal" size="medium" fullWidth onClick={() => setEditing("new")}>
-            Add a third-party rider
+            Add a rider
           </Button>
         </Card>
       </div>
       {editing && (
         <RiderDrawer
           rider={editing === "new" ? null : editing}
-          defaultKind={tab}
+          providers={data?.providers ?? []}
+          defaultProvider={company === "all" ? "" : company}
           branches={session.branches}
           onClose={() => setEditing(null)}
           onSaved={async (message) => {

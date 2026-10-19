@@ -414,17 +414,14 @@ export class AdminOrdersService {
       next = d?.riderId
         ? {
             title: `Next: hand it to ${riderName}`,
-            detail:
-              d.rider?.kind === "third_party"
-                ? `${riderName} collects it at the branch. Mark it handed over when ${riderName} leaves.`
-                : `${riderName} confirms the bags in the rider app and starts the delivery.`,
+            detail: `${riderName} collects it at the branch: in the rider app with "Start delivery", or mark it handed over here when ${riderName} leaves.`,
             action: "handed_to_rider",
             actionLabel: "Mark as handed to rider",
             disabled: false,
           }
         : {
             title: "Next: assign a rider",
-            detail: "Choose an in-house or third-party rider on the right.",
+            detail: "Book a rider from a dispatch company, then choose them on the right.",
             action: null,
             actionLabel: null,
             disabled: true,
@@ -438,7 +435,7 @@ export class AdminOrdersService {
           actionLabel: "Mark as delivered",
           disabled: false,
         };
-      } else if (d?.rider?.kind === "third_party" && d.status === "picked_up") {
+      } else if (d?.status === "picked_up") {
         next = {
           title: `${riderName} has the order`,
           detail: "Update the customer's tracker as the delivery goes.",
@@ -449,10 +446,7 @@ export class AdminOrdersService {
       } else {
         next = {
           title: `${riderName ?? "The rider"} is on the way`,
-          detail:
-            d?.rider?.kind === "third_party"
-              ? "Mark it delivered when the rider confirms."
-              : "The rider confirms delivery in the rider app.",
+          detail: "The rider confirms delivery in the rider app, or mark it delivered here when the rider calls.",
           action: "delivered",
           actionLabel: "Mark as delivered",
           disabled: false,
@@ -472,7 +466,7 @@ export class AdminOrdersService {
         text: `Payment confirmed: ${cardLabel(online)?.replace(/^(\w+) (\d{4})$/, "$1 ending $2")}`,
       });
     if (order.paymentMethod === "pay_on_delivery")
-      derived.push({ at: order.createdAt, text: "Pay on delivery: the rider collects" });
+      derived.push({ at: order.createdAt, text: "Pay on delivery: transfer or POS to the rider" });
     derived.push({
       at: new Date(order.createdAt.getTime() + 1),
       text: delivery
@@ -505,22 +499,23 @@ export class AdminOrdersService {
     if (delivery) {
       const options = await this.riderOptions(order.branchId, now);
       const canAssign = ["paid", "confirmed", "packed"].includes(order.status);
-      const free = options.inHouse.filter((option) => option.selectable && option.statusLabel.startsWith("Available"));
+      const free = options.riders.filter((option) => option.statusLabel.startsWith("Available"));
       const back = options.backInMinutes;
       rider = {
         assigned: d?.rider
           ? {
               name: d.rider.fullName,
               phone: d.rider.phone,
-              kind: d.rider.kind,
+              provider: d.rider.provider,
               fee: d.thirdPartyFee ? nairaToKobo(d.thirdPartyFee) : null,
+              inApp: d.rider.onDuty,
               statusLabel:
                 d.status === "assigned"
-                  ? "Notified, not accepted yet"
+                  ? d.rider.onDuty
+                    ? "Sent to the rider app, not accepted yet"
+                    : "Texted the pickup and drop-off"
                   : d.status === "accepted"
-                    ? d.rider.kind === "third_party"
-                      ? "Texted the pickup and drop-off"
-                      : "Heading to the branch"
+                    ? "Heading to the branch"
                     : d.status === "at_branch"
                       ? "Waiting at the branch"
                       : d.status === "picked_up" || d.status === "en_route"
@@ -530,11 +525,12 @@ export class AdminOrdersService {
                           : "Assigned",
             }
           : null,
-        options: options.inHouse,
-        thirdParty: options.thirdParty,
+        options: options.riders,
         canAssign,
         noFreeRiderNote:
-          free.length === 0 ? `No in-house rider is free${back ? ` for about ${back} minutes` : " right now"}.` : null,
+          free.length === 0
+            ? `No rider on your list is free${back ? ` for about ${back} minutes` : " right now"}. Book one from a dispatch company and add them in Riders.`
+            : null,
       };
     }
 
@@ -677,11 +673,11 @@ export class AdminOrdersService {
     };
   }
 
-  /** In-house riders (available first) and third-party riders, for the order's Rider card. */
+  /** Dispatch riders for the order's Rider card: free ones near the branch first. */
   async riderOptions(
     branchId: string,
     now = new Date(),
-  ): Promise<{ inHouse: AdminRiderOption[]; thirdParty: AdminRiderOption[]; backInMinutes: number | null }> {
+  ): Promise<{ riders: AdminRiderOption[]; backInMinutes: number | null }> {
     const all = await this.db.select().from(riders).where(eq(riders.isActive, true)).orderBy(asc(riders.fullName));
     const today = lagosStartOfDay(now);
     const done = await this.db
@@ -696,67 +692,36 @@ export class AdminOrdersService {
       .where(and(inArray(deliveries.status, ["picked_up", "en_route"]), eq(orders.status, "dispatched")));
     const doneBy = new Map(done.map((row) => [row.riderId, row.n]));
     let backInMinutes: number | null = null;
-    const inHouse = all
-      .filter((r) => r.kind === "in_house")
+    const list = all
       .map((r): AdminRiderOption & { order: number } => {
+        const base = {
+          id: r.id,
+          name: r.fullName,
+          phone: r.phone,
+          provider: r.provider,
+          feePerDelivery: r.feePerDelivery ? nairaToKobo(r.feePerDelivery) : null,
+        };
+        if (!r.isAvailable) return { ...base, statusLabel: "Not taking orders", selectable: false, order: 3 };
         const busy = active.find((row) => row.riderId === r.id);
-        const deliveredToday = doneBy.get(r.id) ?? 0;
-        if (!r.onDuty || !r.isAvailable) {
-          return {
-            id: r.id,
-            name: r.fullName,
-            phone: r.phone,
-            kind: "in_house",
-            statusLabel: "Off duty today",
-            selectable: false,
-            feePerDelivery: null,
-            order: 3,
-          };
-        }
         if (busy) {
           // A round trip: there and back from the distance, less time already on the road.
           const trip = Math.round(2 * (8 + 4 * Number(busy.km ?? 4)));
           const gone = busy.pickedUpAt ? Math.floor((now.getTime() - busy.pickedUpAt.getTime()) / 60_000) : 0;
           const back = Math.max(5, Math.round((trip - gone) / 5) * 5);
           backInMinutes = backInMinutes === null ? back : Math.min(backInMinutes, back);
-          return {
-            id: r.id,
-            name: r.fullName,
-            phone: r.phone,
-            kind: "in_house",
-            statusLabel: `On a delivery, back in about ${back} min`,
-            selectable: true,
-            feePerDelivery: null,
-            order: 2,
-          };
+          return { ...base, statusLabel: `On a delivery, back in about ${back} min`, selectable: true, order: 2 };
         }
+        const deliveredToday = doneBy.get(r.id) ?? 0;
         return {
-          id: r.id,
-          name: r.fullName,
-          phone: r.phone,
-          kind: "in_house",
-          statusLabel: `Available · ${deliveredToday} ${deliveredToday === 1 ? "delivery" : "deliveries"} today`,
+          ...base,
+          statusLabel: `Available · ${deliveredToday} today`,
           selectable: true,
-          feePerDelivery: null,
           order: r.branchId === branchId ? 0 : 1,
         };
       })
       .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
       .map(({ order: _o, ...option }) => option);
-    const thirdParty = all
-      .filter((r) => r.kind === "third_party" && r.isAvailable)
-      .map(
-        (r): AdminRiderOption => ({
-          id: r.id,
-          name: r.fullName,
-          phone: r.phone,
-          kind: "third_party",
-          statusLabel: `${r.fullName}, ${r.phone.replace(/^\+234(\d{3})(\d{3})(\d{4})$/, "0$1 $2 $3")}`,
-          selectable: true,
-          feePerDelivery: r.feePerDelivery ? nairaToKobo(r.feePerDelivery) : null,
-        }),
-      );
-    return { inHouse, thirdParty, backInMinutes };
+    return { riders: list, backInMinutes };
   }
 
   /** Address and promotion lookups used by other admin pages. */

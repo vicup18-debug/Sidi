@@ -3,8 +3,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BarChart3, ChevronRight, Phone, ShoppingCart, Store } from "lucide-react";
-import { formatNaira, type RiderAccountDto } from "@sidi/shared";
+import { BarChart3, ChevronRight, Phone, Store } from "lucide-react";
+import type { RiderAccountDto } from "@sidi/shared";
 import { cx } from "@sidi/ui";
 import { TabBar } from "@/components/TabBar";
 import { ErrorText, Loading, ui } from "@/components/ui";
@@ -12,7 +12,7 @@ import { ApiError, api, formatPhone, telLink } from "@/lib/api";
 import { useRider } from "@/lib/rider";
 import styles from "./account.module.css";
 
-/** A row that opens to show more ("Usual area", "Cash hand-ins"). */
+/** A row that opens to show more ("Usual area"). */
 function Expandable({
   icon,
   title,
@@ -99,21 +99,6 @@ export default function AccountPage() {
             <ul className={styles.group}>
               <Expandable icon={<Store aria-hidden strokeWidth={2} />} title="Usual area" detail={account.usualArea}>
                 <li>Your branch manager sets your usual area. Call them to change it.</li>
-              </Expandable>
-              <Expandable
-                icon={<ShoppingCart aria-hidden strokeWidth={2} />}
-                title="Cash hand-ins"
-                detail={account.lastHandIn ?? "No cash handed in yet"}
-              >
-                {account.handIns.length === 0 && <li>Cash you collect shows here once your manager confirms it.</li>}
-                {account.handIns.map((handIn, index) => (
-                  <li key={`${handIn.when}-${index}`}>
-                    <span>
-                      {formatNaira(handIn.amount)} to {handIn.to}
-                    </span>
-                    <span>{handIn.when}</span>
-                  </li>
-                ))}
               </Expandable>
               <li className={styles.item}>
                 <Link href="/history?range=week" className={styles.row}>

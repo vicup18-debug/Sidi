@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { formatNaira, formatPhone, toKobo } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { useLoad } from "@/lib/useLoad";
-import { Card, ErrorNote, Loading, Modal, Overline, PageHeader, Segmented, StatusBadge } from "@/components/ui";
+import { Card, ErrorNote, Loading, Modal, Overline, PageHeader, StatusBadge } from "@/components/ui";
 import { PackingSlip } from "./PackingSlip";
 import styles from "./order.module.css";
 
@@ -224,7 +224,8 @@ function Progress({ order, run, busy }: { order: AdminOrderDetailDto; run: Run; 
               <select value={method} onChange={(event) => setMethod(event.target.value as typeof method)}>
                 <option value="transfer">Paid by transfer</option>
                 <option value="card">Paid by card (POS)</option>
-                <option value="cash">Paid in cash</option>
+                {/* Dispatch riders take transfer or POS only; cash is fine at the pickup counter. */}
+                {order.fulfillmentType === "pickup" && <option value="cash">Paid in cash</option>}
               </select>
             </label>
           )}
@@ -369,18 +370,15 @@ function ItemRow({
 
 function Rider({ order, run, busy }: { order: AdminOrderDetailDto; run: Run; busy: boolean }) {
   const rider = order.rider!;
-  const [kind, setKind] = useState<"in_house" | "third_party">(
-    rider.assigned?.kind ?? (rider.noFreeRiderNote && rider.thirdParty.length ? "third_party" : "in_house"),
-  );
-  const firstFree = rider.options.find((option) => option.selectable);
-  const [chosen, setChosen] = useState<string | null>(firstFree?.id ?? null);
-  const [thirdParty, setThirdParty] = useState(rider.thirdParty[0]?.id ?? "");
-  const tp = rider.thirdParty.find((option) => option.id === thirdParty);
-  const [fee, setFee] = useState(tp?.feePerDelivery ? String(tp.feePerDelivery / 100) : "");
+  // Riders come from dispatch companies: staff book one by phone or WhatsApp, then assign them here.
+  const choices = rider.options.filter((option) => option.selectable);
+  const [chosen, setChosen] = useState(choices[0]?.id ?? "");
+  const pick = choices.find((option) => option.id === chosen);
+  const [fee, setFee] = useState(pick?.feePerDelivery ? String(pick.feePerDelivery / 100) : "");
   const [changing, setChanging] = useState(false);
   useEffect(() => {
-    if (tp?.feePerDelivery) setFee(String(tp.feePerDelivery / 100));
-  }, [tp?.id, tp?.feePerDelivery]);
+    if (pick?.feePerDelivery) setFee(String(pick.feePerDelivery / 100));
+  }, [pick?.id, pick?.feePerDelivery]);
 
   if (rider.assigned && !changing) {
     const a = rider.assigned;
@@ -397,14 +395,18 @@ function Rider({ order, run, busy }: { order: AdminOrderDetailDto; run: Run; bus
           <span className={styles.itemText}>
             <strong>{a.name}</strong>
             <span>
-              {a.kind === "third_party" ? `Third-party${a.fee ? ` · fee ${formatNaira(a.fee)}` : ""}` : "In-house"} ·{" "}
-              {a.statusLabel}
+              {[a.provider, a.fee ? `fee ${formatNaira(a.fee)}` : null, a.statusLabel].filter(Boolean).join(" · ")}
             </span>
           </span>
           <a href={`tel:${a.phone}`} className={styles.call} aria-label={`Call ${a.name}`}>
             <Phone aria-hidden strokeWidth={2} />
           </a>
         </div>
+        <p className={styles.fine}>
+          {a.inApp
+            ? `${a.name.split(" ")[0]} is on duty in the rider app and updates the delivery there. You can also update it here.`
+            : `${a.name.split(" ")[0]} isn't using the rider app right now: update On the way and Delivered here when they call.`}
+        </p>
         {rider.canAssign && (
           <Button variant="ghost" size="medium" onClick={() => setChanging(true)}>
             Change rider
@@ -414,11 +416,10 @@ function Rider({ order, run, busy }: { order: AdminOrderDetailDto; run: Run; bus
     );
   }
 
-  const chosenName = (kind === "in_house" ? rider.options.find((o) => o.id === chosen)?.name : tp?.name)?.split(" ")[0];
+  const chosenName = pick?.name.split(" ")[0];
   const assign = () => {
-    const body = kind === "in_house" ? { riderId: chosen } : { riderId: thirdParty, fee: fee ? toKobo(fee) : null };
     void run(async () => {
-      const next = await api.orderAction(order.id, "assign-rider", body);
+      const next = await api.orderAction(order.id, "assign-rider", { riderId: chosen, fee: fee ? toKobo(fee) : null });
       setChanging(false);
       return next;
     });
@@ -426,95 +427,44 @@ function Rider({ order, run, busy }: { order: AdminOrderDetailDto; run: Run; bus
 
   return (
     <Card title="Rider">
-      <Segmented
-        label="Rider type"
-        value={kind}
-        onChange={setKind}
-        options={[
-          { value: "in_house", label: "In-house" },
-          { value: "third_party", label: "Third-party" },
-        ]}
-      />
-      {kind === "in_house" ? (
+      {rider.noFreeRiderNote && <p className={styles.warningNote}>{rider.noFreeRiderNote}</p>}
+      {choices.length === 0 ? (
+        <p className={styles.quiet}>
+          No riders taking orders. Add the rider your dispatch company sends on the Riders page.
+        </p>
+      ) : (
         <>
-          <div role="radiogroup" aria-label="In-house riders" className={styles.riders}>
-            {rider.options.length === 0 && <p className={styles.quiet}>No in-house riders cover this branch yet.</p>}
-            {rider.options.map((option) => (
-              <label
-                key={option.id}
-                className={cx(
-                  styles.riderOption,
-                  chosen === option.id && styles.riderOn,
-                  !option.selectable && styles.riderOff,
-                )}
-              >
-                <input
-                  type="radio"
-                  name="rider"
-                  value={option.id}
-                  checked={chosen === option.id}
-                  disabled={!option.selectable}
-                  onChange={() => setChosen(option.id)}
-                />
-                <span className={styles.itemText}>
-                  <strong>{option.name}</strong>
-                  <span>{option.statusLabel}</span>
-                </span>
-              </label>
-            ))}
-          </div>
+          <SelectField
+            label="Rider"
+            value={chosen}
+            onChange={(event) => setChosen(event.target.value)}
+            options={choices.map((option) => ({
+              value: option.id,
+              label: option.provider ? `${option.name} · ${option.provider}` : option.name,
+            }))}
+            helper={pick ? `${pick.statusLabel} · ${formatPhone(pick.phone)}` : undefined}
+          />
+          <TextField
+            label="Fee agreed for this delivery"
+            inputMode="numeric"
+            value={fee ? `₦${Number(fee).toLocaleString("en-NG")}` : ""}
+            placeholder="₦1,000"
+            onChange={(event) => setFee(event.target.value.replace(/[^\d]/g, ""))}
+            helper="Recorded for accounts. The customer still pays the normal delivery fee."
+          />
           <Button
             variant="tonal"
             size="medium"
             fullWidth
-            disabled={busy || !chosen || !rider.canAssign}
+            disabled={busy || !chosen || !fee || !rider.canAssign}
             onClick={assign}
           >
             {chosenName ? `Assign ${chosenName}` : "Assign rider"}
           </Button>
           <p className={styles.fine}>
-            {chosenName ?? "The rider"} is notified now and collects the order once it is packed.
+            {chosenName ?? "The rider"} gets an SMS with the pickup and drop-off details and sees the order in the rider
+            app. If they don&apos;t use the app, update On the way and Delivered here.
           </p>
-        </>
-      ) : (
-        <>
-          {rider.noFreeRiderNote && <p className={styles.warningNote}>{rider.noFreeRiderNote}</p>}
-          {rider.thirdParty.length === 0 ? (
-            <p className={styles.quiet}>No third-party riders yet. Add them on the Riders page.</p>
-          ) : (
-            <>
-              <SelectField
-                label="Third-party rider"
-                value={thirdParty}
-                onChange={(event) => setThirdParty(event.target.value)}
-                options={rider.thirdParty.map((option) => ({
-                  value: option.id,
-                  label: `${option.name}, ${formatPhone(option.phone)}`,
-                }))}
-              />
-              <TextField
-                label="Fee agreed for this delivery"
-                inputMode="numeric"
-                value={fee ? `₦${Number(fee).toLocaleString("en-NG")}` : ""}
-                placeholder="₦1,000"
-                onChange={(event) => setFee(event.target.value.replace(/[^\d]/g, ""))}
-                helper="Recorded for accounts. The customer still pays the normal delivery fee."
-              />
-              <Button
-                variant="tonal"
-                size="medium"
-                fullWidth
-                disabled={busy || !thirdParty || !rider.canAssign}
-                onClick={assign}
-              >
-                {chosenName ? `Assign ${chosenName}` : "Assign rider"}
-              </Button>
-              <p className={styles.fine}>
-                {chosenName ?? "The rider"} gets an SMS with the pickup and drop-off details. Staff update On the way
-                and Delivered for this order.
-              </p>
-            </>
-          )}
         </>
       )}
       {changing && (

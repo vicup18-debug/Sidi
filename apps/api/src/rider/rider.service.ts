@@ -23,7 +23,6 @@ import {
   addresses,
   auditLogs,
   branches,
-  cashHandIns,
   deliveries,
   orderItems,
   orders,
@@ -36,8 +35,8 @@ import { AuthService } from "../auth/auth.service";
 import { AlertsService } from "../alerts/alerts.service";
 import { SettingsService } from "../settings/settings.service";
 import { FulfilmentService, type Actor } from "../orders/fulfilment.service";
-import { ago, clock, dayLabel, durationLabel, greeting, lagosStartOfDay, longDay } from "../common/time";
-import { cashHeld } from "../admin/admin-riders.controller";
+import { clock, dayLabel, durationLabel, greeting, lagosStartOfDay, longDay } from "../common/time";
+import { riderAccount } from "../admin/admin-riders.controller";
 
 type Rider = typeof riders.$inferSelect;
 
@@ -56,17 +55,29 @@ export class RiderService {
 
   // ---------- Sign in ----------
 
-  /** "Send code": only numbers Sidi & Sons registered as in-house riders. */
+  /** "Send code": only numbers staff registered in Riders (riders from the dispatch companies). */
   async start(phoneInput: string) {
     const phone = normalisePhone(phoneInput);
     if (!phone) throw new BadRequestException("Enter the phone number Sidi & Sons registered for you.");
     const [rider] = await this.db
       .select()
       .from(riders)
-      .where(and(eq(riders.phone, phone), eq(riders.kind, "in_house"), eq(riders.isActive, true)));
-    if (!rider?.userId)
-      throw new UnauthorizedException("This number isn't registered as a Sidi & Sons rider. Call your branch.");
-    return this.auth.sendCode(phone, "rider_sign_in", null, rider.userId);
+      .where(and(eq(riders.phone, phone), eq(riders.isActive, true)));
+    if (!rider) {
+      throw new UnauthorizedException(
+        "This number isn't registered as a Sidi & Sons rider. Ask the branch that booked you to add it.",
+      );
+    }
+    let userId = rider.userId;
+    if (!userId) {
+      // Riders added before the app was in use get their account on first sign-in.
+      userId = await this.db.transaction(async (tx) => {
+        const id = await riderAccount(tx, phone, rider.fullName);
+        await tx.update(riders).set({ userId: id }).where(eq(riders.id, rider.id));
+        return id;
+      });
+    }
+    return this.auth.sendCode(phone, "rider_sign_in", null, userId);
   }
 
   async verify(phoneInput: string, code: string) {
@@ -105,7 +116,7 @@ export class RiderService {
           gte(deliveries.deliveredAt, lagosStartOfDay(now)),
         ),
       );
-    const cash = (await cashHeld(this.db, [rider.id])).get(rider.id) ?? 0;
+    const collected = await this.collected(rider, lagosStartOfDay(now));
     const parts = rider.fullName.trim().split(/\s+/);
     return {
       id: rider.id,
@@ -113,15 +124,31 @@ export class RiderService {
       firstName: parts[0] ?? rider.fullName,
       initials: ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "")).toUpperCase(),
       phone: displayPhone(rider.phone),
-      kindLabel: rider.kind === "in_house" ? "In-house rider" : "Third-party rider",
+      kindLabel: rider.provider ? `${rider.provider} rider` : "Dispatch rider",
       greeting: greeting(now),
       onDuty: rider.onDuty,
       stats: {
         delivered: delivered?.n ?? 0,
         onDutyLabel: durationLabel(await this.onDutyMs(rider, lagosStartOfDay(now), now)),
-        cashHeld: cash,
+        collected,
       },
     };
+  }
+
+  /** Pay on delivery the rider took (transfer or POS) since `from`. */
+  private async collected(rider: Rider, from: Date): Promise<number> {
+    const [row] = await this.db
+      .select({ total: sql<string>`coalesce(sum(${deliveries.collectedAmount}), 0)` })
+      .from(deliveries)
+      .where(
+        and(
+          eq(deliveries.riderId, rider.id),
+          eq(deliveries.status, "delivered"),
+          isNotNull(deliveries.collectedMethod),
+          gte(deliveries.deliveredAt, from),
+        ),
+      );
+    return nairaToKobo(row?.total ?? "0");
   }
 
   /** Time on duty since `from`, from the duty switch log. */
@@ -367,7 +394,7 @@ export class RiderService {
   async delivered(
     user: SessionUser,
     orderId: string,
-    input: { method?: "transfer" | "card" | "cash"; handedTo: "customer" | "someone_else" },
+    input: { method?: "transfer" | "card"; handedTo: "customer" | "someone_else" },
   ) {
     const rider = await this.riderFor(user);
     const { order } = await this.mine(rider, orderId);
@@ -415,14 +442,13 @@ export class RiderService {
             60_000,
         )
       : null;
-    const cash = (await cashHeld(this.db, [rider.id])).get(rider.id) ?? 0;
     return {
       range,
       dateLabel: range === "today" ? longDay(now) : `${dayLabel(from, now)} to today`,
       delivered: rows.length,
       averageLabel: avg !== null ? `${avg} min` : "–",
       onDutyLabel: durationLabel(await this.onDutyMs(rider, from, now)),
-      cashToHandIn: cash,
+      collected: await this.collected(rider, from),
       rows: rows.map((r) => {
         const collected = r.delivery.collectedAmount ? nairaToKobo(r.delivery.collectedAmount) : 0;
         const method = r.delivery.collectedMethod;
@@ -434,9 +460,9 @@ export class RiderService {
               ? clock(r.delivery.deliveredAt!)
               : `${dayLabel(r.delivery.deliveredAt!, now)}, ${clock(r.delivery.deliveredAt!)}`,
           amountLabel: collected
-            ? `₦${(collected / 100).toLocaleString("en-NG")} ${method === "cash" ? "cash" : method === "card" ? "card" : "transfer"}`
+            ? `₦${(collected / 100).toLocaleString("en-NG")} ${method === "card" ? "POS" : method === "cash" ? "cash" : "transfer"}`
             : "Paid online",
-          cash: method === "cash" && !r.delivery.cashHandInId,
+          collected: collected > 0,
         };
       }),
     };
@@ -453,13 +479,6 @@ export class RiderService {
           .where(inArray(branches.id, areaIds))
       : [];
     const names = areaIds.map((id) => areaRows.find((b) => b.id === id)?.name).filter(Boolean) as string[];
-    const handIns = await this.db
-      .select({ amount: cashHandIns.amount, at: cashHandIns.createdAt, to: users.fullName })
-      .from(cashHandIns)
-      .leftJoin(users, eq(users.id, cashHandIns.confirmedBy))
-      .where(eq(cashHandIns.riderId, rider.id))
-      .orderBy(desc(cashHandIns.createdAt))
-      .limit(10);
     const week = await this.db
       .select({ picked: deliveries.pickedUpAt, done: deliveries.deliveredAt })
       .from(deliveries)
@@ -488,13 +507,9 @@ export class RiderService {
     const [branch] = rider.branchId
       ? await this.db.select({ phone: branches.phone }).from(branches).where(eq(branches.id, rider.branchId))
       : [];
-    const last = handIns[0];
     return {
       me: await this.me(rider, now),
       usualArea: names.length ? names.join(" and ") : "Any branch",
-      lastHandIn: last
-        ? `Last: ₦${(nairaToKobo(last.amount) / 100).toLocaleString("en-NG")} to ${last.to ?? "your manager"}, ${ago(last.at, now).toLowerCase()}`
-        : null,
       week: {
         deliveries: week.length,
         avgMinutes: timed.length
@@ -505,7 +520,6 @@ export class RiderService {
       },
       branchManagerPhone: manager?.phone ?? branch?.phone ?? null,
       headOfficePhone: process.env.HEAD_OFFICE_PHONE?.trim() || null,
-      handIns: handIns.map((h) => ({ amount: nairaToKobo(h.amount), to: h.to ?? "Manager", when: ago(h.at, now) })),
     };
   }
 

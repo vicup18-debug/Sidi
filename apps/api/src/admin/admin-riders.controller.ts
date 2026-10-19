@@ -4,7 +4,6 @@ import {
   ConflictException,
   Controller,
   Get,
-  HttpCode,
   NotFoundException,
   Param,
   ParseUUIDPipe,
@@ -13,7 +12,7 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   displayPhone,
@@ -24,17 +23,17 @@ import {
   type AdminRidersDto,
 } from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
-import type { Database } from "../db/client";
-import { auditLogs, cashHandIns, deliveries, orders, riders, users } from "../db/schema";
+import type { Database, DbOrTx } from "../db/client";
+import { auditLogs, deliveries, orders, riders, users } from "../db/schema";
 import { ZodPipe } from "../common/validation";
 import { lagosStartOfDay } from "../common/time";
 import { initials } from "./admin-auth.controller";
 import { Staff, StaffGuard, branchScope, type StaffContext } from "./staff";
 
 const riderBody = z.object({
-  kind: z.enum(["in_house", "third_party"]),
   fullName: z.string().trim().min(2, "Enter the rider's full name.").max(150),
   phone: z.string().trim().min(7).max(20),
+  provider: z.string().trim().min(2, "Enter the dispatch company.").max(100),
   feePerDelivery: z.number().int().positive().nullable().optional(),
   vehicle: z.enum(["motorbike", "bicycle", "car", "tricycle"]).default("motorbike"),
   branchId: z.string().uuid().nullable(),
@@ -44,23 +43,11 @@ const riderBody = z.object({
 const patchBody = riderBody.partial().extend({ isActive: z.boolean().optional() });
 const listQuery = z.object({ range: z.enum(["today", "7d", "30d"]).default("today"), branch: z.string().optional() });
 
-/** Cash a rider holds: pay-on-delivery cash collected and not yet handed in. */
-export async function cashHeld(db: Database, riderIds: string[]): Promise<Map<string, number>> {
-  if (!riderIds.length) return new Map();
-  const rows = await db
-    .select({ riderId: deliveries.riderId, amount: sql<string>`coalesce(sum(${deliveries.collectedAmount}), 0)` })
-    .from(deliveries)
-    .where(
-      and(
-        inArray(deliveries.riderId, riderIds),
-        eq(deliveries.collectedMethod, "cash"),
-        isNull(deliveries.cashHandInId),
-      ),
-    )
-    .groupBy(deliveries.riderId);
-  return new Map(rows.map((row) => [row.riderId!, nairaToKobo(row.amount)]));
-}
-
+/**
+ * Riders come from dispatch companies (Sidi and Sons has no riders of its own). Staff book a
+ * rider by phone or WhatsApp, then assign them to the order; the rider gets an SMS and can
+ * follow the delivery in the rider app.
+ */
 @Controller("admin/riders")
 @UseGuards(StaffGuard)
 export class AdminRidersController {
@@ -128,23 +115,13 @@ export class AdminRidersController {
     const branchNames = new Map(
       (await this.db.query.branches.findMany({ columns: { id: true, name: true } })).map((b) => [b.id, b.name]),
     );
-    const cash = await cashHeld(this.db, ids);
     const stats = new Map(done.map((row) => [row.riderId, row]));
     const rows: AdminRiderRow[] = all.map((r) => {
       const current =
         active.find((row) => row.riderId === r.id && row.status !== "assigned") ??
         active.find((row) => row.riderId === r.id);
       const out = current && (current.status === "picked_up" || current.status === "en_route");
-      const status: AdminRiderRow["status"] =
-        r.kind === "third_party"
-          ? out
-            ? "on_delivery"
-            : "available"
-          : !r.onDuty || !r.isAvailable
-            ? "off_duty"
-            : out
-              ? "on_delivery"
-              : "available";
+      const status: AdminRiderRow["status"] = out ? "on_delivery" : r.isAvailable ? "available" : "paused";
       const prior = last.find((row) => row.riderId === r.id);
       const stat = stats.get(r.id);
       return {
@@ -152,9 +129,10 @@ export class AdminRidersController {
         name: r.fullName,
         initials: initials(r.fullName),
         phone: displayPhone(r.phone),
-        kind: r.kind,
+        provider: r.provider,
         status,
-        statusLabel: status === "available" ? "Available" : status === "on_delivery" ? "On a delivery" : "Off duty",
+        statusLabel:
+          status === "available" ? "Available" : status === "on_delivery" ? "On a delivery" : "Not taking orders",
         currentOrder: current
           ? {
               title: `${current.number} · ${current.status === "en_route" ? "On the way" : current.status === "picked_up" ? "Picked up" : current.status === "at_branch" ? "At the branch" : "Assigned"}`,
@@ -163,58 +141,43 @@ export class AdminRidersController {
           : prior
             ? {
                 title: `Last: ${prior.number}`,
-                detail: `Back at ${branchNames.get(r.branchId ?? prior.branchId) ?? ""}`,
+                detail: `From ${branchNames.get(prior.branchId) ?? ""}`,
               }
             : null,
         today: stat?.n ?? 0,
         avgMinutes: stat?.avg === null || stat?.avg === undefined ? null : Math.round(Number(stat.avg)),
-        cashHeld: cash.get(r.id) ?? 0,
+        inApp: r.onDuty,
         feePerDelivery: r.feePerDelivery ? nairaToKobo(r.feePerDelivery) : null,
         vehicle: r.vehicle,
         branchId: r.branchId,
+        idNumber: r.idNumber,
         canBeOffered: r.isAvailable,
       };
     });
-    const inHouse = rows.filter((r) => r.kind === "in_house");
-    const thirdParty = rows.filter((r) => r.kind === "third_party");
-    const [thirdToday] = await this.db
-      .select({ n: count() })
+    const [today] = await this.db
+      .select({
+        n: count(),
+        fees: sql<string>`coalesce(sum(${deliveries.thirdPartyFee}), 0)`,
+      })
       .from(deliveries)
-      .innerJoin(riders, eq(riders.id, deliveries.riderId))
-      .where(and(eq(riders.kind, "third_party"), gte(deliveries.assignedAt, lagosStartOfDay(now))));
-    const assignedToday = await this.db
-      .select({ riderId: deliveries.riderId, n: count() })
-      .from(deliveries)
-      .where(and(isNotNull(deliveries.riderId), gte(deliveries.assignedAt, lagosStartOfDay(now))))
-      .groupBy(deliveries.riderId);
+      .where(and(isNotNull(deliveries.riderId), gte(deliveries.assignedAt, lagosStartOfDay(now))));
     return {
       stats: {
-        onDuty: inHouse.filter((r) => r.status !== "off_duty").length,
-        available: inHouse.filter((r) => r.status === "available").length,
-        onDelivery: inHouse.filter((r) => r.status === "on_delivery").length,
-        thirdPartyToday: thirdToday?.n ?? 0,
+        available: rows.filter((r) => r.status === "available").length,
+        onDelivery: rows.filter((r) => r.status === "on_delivery").length,
+        deliveriesToday: today?.n ?? 0,
+        feesToday: nairaToKobo(today?.fees ?? "0"),
       },
-      inHouse,
-      thirdParty,
-      thirdPartySummary: thirdParty.map((r) => {
-        const n = assignedToday.find((row) => row.riderId === r.id)?.n ?? 0;
-        return {
-          id: r.id,
-          name: r.name,
-          phone: r.phone,
-          detail: `${r.phone} · ${n} today${r.feePerDelivery ? ` · ₦${(r.feePerDelivery / 100).toLocaleString("en-NG")} a delivery` : ""}`,
-        };
-      }),
+      riders: rows,
+      providers: [...new Set(all.map((r) => r.provider?.trim()).filter((p): p is string => Boolean(p)))].sort(),
     };
   }
 
-  /** "Add rider". In-house riders sign in to the rider app with this number. */
+  /** "Add rider": the number gets delivery SMS and signs in to the rider app. */
   @Post()
   async add(@Staff() staff: StaffContext, @Body(new ZodPipe(riderBody)) body: z.infer<typeof riderBody>) {
     const phone = normalisePhone(body.phone);
     if (!phone) throw new BadRequestException("Enter a valid Nigerian phone number.");
-    if (body.kind === "third_party" && !body.feePerDelivery)
-      throw new BadRequestException("Enter the usual fee per delivery.");
     if (body.branchId && staff.branchIds && !staff.branchIds.includes(body.branchId)) {
       throw new BadRequestException("Choose your own branch.");
     }
@@ -224,52 +187,30 @@ export class AdminRidersController {
       .where(and(eq(riders.phone, phone), eq(riders.isActive, true)));
     if (taken) throw new ConflictException("A rider with that number already exists.");
     const created = await this.db.transaction(async (tx) => {
-      let userId: string | null = null;
-      if (body.kind === "in_house") {
-        // The rider app signs in by SMS code to this number.
-        const [existing] = await tx.select().from(users).where(eq(users.phone, phone));
-        if (existing && existing.role !== "customer" && existing.role !== "rider") {
-          throw new ConflictException("That number belongs to a staff account.");
-        }
-        if (existing) {
-          await tx.update(users).set({ role: "rider" }).where(eq(users.id, existing.id));
-          userId = existing.id;
-        } else {
-          const [user] = await tx.insert(users).values({ fullName: body.fullName, phone, role: "rider" }).returning();
-          userId = user!.id;
-        }
-      }
+      const userId = await riderAccount(tx, phone, body.fullName);
+      const values = {
+        fullName: body.fullName,
+        phone,
+        provider: body.provider,
+        vehicle: body.vehicle,
+        branchId: body.branchId,
+        areaBranchIds: body.branchId ? [body.branchId] : null,
+        feePerDelivery: body.feePerDelivery ? koboToNaira(body.feePerDelivery).toFixed(2) : null,
+        idNumber: body.idNumber || null,
+        isAvailable: body.canBeOffered,
+        isActive: true,
+      };
       const [rider] = await tx
         .insert(riders)
-        .values({
-          userId,
-          kind: body.kind,
-          fullName: body.fullName,
-          phone,
-          vehicle: body.vehicle,
-          branchId: body.branchId,
-          areaBranchIds: body.branchId ? [body.branchId] : null,
-          feePerDelivery: body.feePerDelivery ? koboToNaira(body.feePerDelivery).toFixed(2) : null,
-          idNumber: body.idNumber || null,
-          isAvailable: body.canBeOffered,
-        })
-        .onConflictDoUpdate({
-          target: riders.userId,
-          set: {
-            isActive: true,
-            fullName: body.fullName,
-            kind: body.kind,
-            branchId: body.branchId,
-            isAvailable: body.canBeOffered,
-          },
-        })
+        .values({ userId, ...values })
+        .onConflictDoUpdate({ target: riders.userId, set: values })
         .returning();
       await tx.insert(auditLogs).values({
         actorUserId: staff.user.id,
         action: "rider_added",
         entityType: "rider",
         entityId: rider!.id,
-        details: { name: body.fullName },
+        details: { name: body.fullName, provider: body.provider },
       });
       return rider!;
     });
@@ -291,6 +232,7 @@ export class AdminRidersController {
       .set({
         ...(body.fullName ? { fullName: body.fullName } : {}),
         ...(phone ? { phone } : {}),
+        ...(body.provider ? { provider: body.provider } : {}),
         ...(body.vehicle ? { vehicle: body.vehicle } : {}),
         ...(body.branchId !== undefined ? { branchId: body.branchId } : {}),
         ...(body.idNumber !== undefined ? { idNumber: body.idNumber } : {}),
@@ -313,33 +255,21 @@ export class AdminRidersController {
     });
     return { ok: true };
   }
+}
 
-  /** The manager confirms the rider's end-of-shift cash ("Hand in ₦12,300 cash"). */
-  @Post(":id/cash-hand-in")
-  @HttpCode(200)
-  async handIn(@Staff() staff: StaffContext, @Param("id", ParseUUIDPipe) id: string) {
-    return this.db.transaction(async (tx) => {
-      const held = await tx
-        .select({ id: deliveries.id, amount: deliveries.collectedAmount })
-        .from(deliveries)
-        .where(and(eq(deliveries.riderId, id), eq(deliveries.collectedMethod, "cash"), isNull(deliveries.cashHandInId)))
-        .for("update");
-      const total = held.reduce((sum, row) => sum + nairaToKobo(row.amount ?? "0"), 0);
-      if (total <= 0) throw new ConflictException("This rider has no cash to hand in.");
-      const [handIn] = await tx
-        .insert(cashHandIns)
-        .values({ riderId: id, amount: koboToNaira(total).toFixed(2), confirmedBy: staff.user.id })
-        .returning();
-      await tx
-        .update(deliveries)
-        .set({ cashHandInId: handIn!.id })
-        .where(
-          inArray(
-            deliveries.id,
-            held.map((row) => row.id),
-          ),
-        );
-      return { amount: total };
-    });
+/**
+ * The rider-app account for a rider's phone number (sign-in is by SMS code to it). A shopper
+ * with the same number keeps their orders; a staff number can't be a rider.
+ */
+export async function riderAccount(tx: DbOrTx, phone: string, fullName: string): Promise<string> {
+  const [existing] = await tx.select().from(users).where(eq(users.phone, phone));
+  if (existing && existing.role !== "customer" && existing.role !== "rider") {
+    throw new ConflictException("That number belongs to a staff account.");
   }
+  if (existing) {
+    if (existing.role !== "rider") await tx.update(users).set({ role: "rider" }).where(eq(users.id, existing.id));
+    return existing.id;
+  }
+  const [user] = await tx.insert(users).values({ fullName, phone, role: "rider" }).returning();
+  return user!.id;
 }

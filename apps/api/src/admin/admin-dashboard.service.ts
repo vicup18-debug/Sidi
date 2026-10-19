@@ -12,7 +12,6 @@ import {
   orders,
   productVariants,
   products,
-  riders,
 } from "../db/schema";
 import { dayName, greeting, lagosStartOfDay, shortDayName } from "../common/time";
 import { SettingsService } from "../settings/settings.service";
@@ -280,32 +279,30 @@ export class AdminDashboardService {
         href: "/orders?tab=new",
       });
     }
-    const pool = await this.db
-      .select()
-      .from(riders)
-      .where(and(eq(riders.isActive, true), eq(riders.kind, "in_house")));
-    const busy = await this.db
-      .select({ riderId: deliveries.riderId, pickedUpAt: deliveries.pickedUpAt, km: orders.deliveryDistanceKm })
-      .from(deliveries)
-      .innerJoin(orders, eq(orders.id, deliveries.orderId))
-      .where(and(eq(orders.status, "dispatched"), isNotNull(deliveries.riderId)));
+    // Packed delivery orders still waiting for a dispatch rider to be booked.
+    const needRider = await this.db
+      .select({ branchId: orders.branchId, number: orders.orderNumber, id: orders.id })
+      .from(orders)
+      .leftJoin(deliveries, eq(deliveries.orderId, orders.id))
+      .where(
+        and(
+          eq(orders.fulfillmentType, "delivery"),
+          eq(orders.status, "packed"),
+          isNull(deliveries.riderId),
+          inScope(orders.branchId, scope),
+        ),
+      );
     for (const branch of branchRows.filter((b) => b.offersDelivery)) {
-      const local = pool.filter((r) => r.branchId === branch.id && r.onDuty && r.isAvailable);
-      if (!local.length) continue;
-      const free = local.filter((r) => !busy.some((b) => b.riderId === r.id));
-      if (free.length) continue;
-      const backs = busy
-        .filter((b) => local.some((r) => r.id === b.riderId))
-        .map((b) => {
-          const trip = Math.round(2 * (8 + 4 * Number(b.km ?? 4)));
-          const gone = b.pickedUpAt ? Math.floor((now.getTime() - b.pickedUpAt.getTime()) / 60_000) : 0;
-          return Math.max(5, Math.round((trip - gone) / 5) * 5);
-        });
+      const mine = needRider.filter((w) => w.branchId === branch.id);
+      if (!mine.length) continue;
       attention.push({
         kind: "rider",
-        title: `${branch.name} has no free rider`,
-        detail: backs.length ? `Next back in about ${Math.min(...backs)} min` : "Assign a third-party rider",
-        href: "/riders",
+        title:
+          mine.length === 1
+            ? `${mine[0]!.number} is packed and needs a rider`
+            : `${mine.length} packed orders at ${branch.name} need a rider`,
+        detail: "Book a dispatch rider, then assign them on the order",
+        href: mine.length === 1 ? `/orders/${mine[0]!.id}` : "/orders",
       });
     }
 

@@ -238,29 +238,6 @@ button.page:hover {
   text-transform: uppercase;
   color: var(--color-text-tertiary);
 }
-.segments {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-}
-.segment {
-  flex: 1;
-  height: 36px;
-  border: 0;
-  border-radius: var(--space-2);
-  background: none;
-  font: 500 14px/20px var(--font-body);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-.segmentOn {
-  background: var(--color-bg-surface);
-  font-weight: 600;
-  color: var(--color-text-primary);
-  box-shadow: var(--shadow-small);
-}
 .toggleRow {
   display: flex;
   align-items: center;

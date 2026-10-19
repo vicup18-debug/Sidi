@@ -117,8 +117,9 @@ export interface AdminRiderOption {
   id: string;
   name: string;
   phone: string;
-  kind: "in_house" | "third_party";
-  /** "Available · 3 deliveries today", "On a delivery, back in about 20 min", "Off duty today" */
+  /** The dispatch company the rider comes from. */
+  provider: string | null;
+  /** "Available · 3 today", "On a delivery, back in about 20 min", "Not taking orders" */
   statusLabel: string;
   selectable: boolean;
   feePerDelivery: Kobo | null;
@@ -168,12 +169,13 @@ export interface AdminOrderDetailDto {
     assigned: {
       name: string;
       phone: string;
-      kind: "in_house" | "third_party";
+      provider: string | null;
       fee: Kobo | null;
       statusLabel: string;
+      /** On duty in the rider app: the rider updates the delivery there. */
+      inApp: boolean;
     } | null;
     options: AdminRiderOption[];
-    thirdParty: AdminRiderOption[];
     canAssign: boolean;
     noFreeRiderNote: string | null;
   } | null;
@@ -217,30 +219,34 @@ export interface AdminRiderRow {
   name: string;
   initials: string;
   phone: string;
-  kind: "in_house" | "third_party";
-  status: "available" | "on_delivery" | "off_duty";
+  provider: string | null;
+  /** paused: "Can be offered orders now" is off. */
+  status: "available" | "on_delivery" | "paused";
   statusLabel: string;
   currentOrder: { title: string; detail: string } | null;
   today: number;
   avgMinutes: number | null;
-  cashHeld: Kobo;
+  /** On duty in the rider app right now. */
+  inApp: boolean;
   feePerDelivery: Kobo | null;
   vehicle: string;
   branchId: string | null;
+  idNumber: string | null;
   canBeOffered: boolean;
 }
 
+/** Riders all come from dispatch companies (there are no in-house riders). */
 export interface AdminRidersDto {
-  stats: { onDuty: number; available: number; onDelivery: number; thirdPartyToday: number };
-  inHouse: AdminRiderRow[];
-  thirdParty: AdminRiderRow[];
-  thirdPartySummary: { id: string; name: string; phone: string; detail: string }[];
+  stats: { available: number; onDelivery: number; deliveriesToday: number; feesToday: Kobo };
+  riders: AdminRiderRow[];
+  /** Dispatch companies already used, for the "Dispatch company" suggestions. */
+  providers: string[];
 }
 
 export interface RiderInput {
-  kind: "in_house" | "third_party";
   fullName: string;
   phone: string;
+  provider: string;
   feePerDelivery?: Kobo | null;
   vehicle: string;
   branchId: string | null;

@@ -535,19 +535,18 @@ export const orderStatusEvents = pgTable(
 
 // ========== DELIVERY / RIDERS ==========
 
-export const riderKindEnum = pgEnum("rider_kind", ["in_house", "third_party"]); // DESIGN: Add rider "Rider type"
-
 export const riders = pgTable("riders", {
   id: id(),
-  // In-house riders sign in to the rider app; third-party riders only get SMS, so have no account.
+  // Riders come from dispatch companies (no in-house riders). Each gets an account for the
+  // rider app, created when they first sign in with the phone number staff registered.
   userId: uuid("user_id")
     .unique()
     .references(() => users.id, { onDelete: "cascade" }),
-  kind: riderKindEnum("kind").notNull().default("in_house"),
   fullName: varchar("full_name", { length: 150 }).notNull().default(""),
   branchId: uuid("branch_id").references(() => branches.id), // DESIGN: "Usually works near"
   areaBranchIds: jsonb("area_branch_ids").$type<string[]>(), // DESIGN: rider Account "Usual area: Malali and Ungwan Rimi"
   phone: varchar("phone", { length: 20 }).notNull(),
+  provider: varchar("provider", { length: 100 }), // DESIGN: riders come from dispatch companies ("Dispatch company")
   vehicle: varchar("vehicle", { length: 30 }).notNull().default("motorbike"),
   feePerDelivery: money("fee_per_delivery"), // DESIGN: third-party "Usual fee per delivery"
   idNumber: varchar("id_number", { length: 40 }), // DESIGN: "NIN or driver's licence number"

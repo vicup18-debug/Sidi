@@ -39,8 +39,6 @@ export interface StoreSettings {
     refundAutomatically: boolean;
     /** "Ask the main admin to approve refunds above". */
     refundApprovalAbove: Kobo;
-    /** "Riders hand in cash at the end of each shift". */
-    ridersHandInCash: boolean;
   };
   alerts: {
     newOrderPopup: boolean;
@@ -85,7 +83,6 @@ export const DEFAULT_SETTINGS: StoreSettings = {
     payOnDelivery: true,
     refundAutomatically: true,
     refundApprovalAbove: 5_000_000,
-    ridersHandInCash: true,
   },
   alerts: {
     newOrderPopup: true,

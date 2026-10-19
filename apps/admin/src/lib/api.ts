@@ -123,7 +123,6 @@ export const api = {
   addRider: (input: RiderInput) => adminApi<{ id: string }>("/admin/riders", post(input)),
   updateRider: (id: string, input: Partial<RiderInput> & { isActive?: boolean }) =>
     adminApi<{ id: string }>(`/admin/riders/${id}`, patch(input)),
-  cashHandIn: (id: string) => adminApi<{ amount: number }>(`/admin/riders/${id}/cash-hand-in`, post()),
 
   // Products and categories
   products: (params: Record<string, string | number | null | undefined>) =>

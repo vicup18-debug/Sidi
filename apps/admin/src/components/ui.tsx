@@ -297,36 +297,6 @@ export function Overline({ children }: { children: ReactNode }) {
   return <p className={styles.overline}>{children}</p>;
 }
 
-/** Two-way switch ("In-house | Third-party"). */
-export function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (value: T) => void;
-  label: string;
-}) {
-  return (
-    <div className={styles.segments} role="tablist" aria-label={label}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="tab"
-          aria-selected={value === option.value}
-          className={cx(styles.segment, value === option.value && styles.segmentOn)}
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /** A setting with a switch on the right ("Can be offered orders now"). */
 export function ToggleRow({
   title,

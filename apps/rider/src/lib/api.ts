@@ -60,7 +60,7 @@ export const api = {
   accept: (id: string) => riderApi<RiderDeliveryDto>(`/rider/deliveries/${id}/accept`, {}),
   atBranch: (id: string) => riderApi<RiderDeliveryDto>(`/rider/deliveries/${id}/at-branch`, {}),
   startDelivery: (id: string) => riderApi<RiderDeliveryDto>(`/rider/deliveries/${id}/start`, {}),
-  delivered: (id: string, body: { method?: "transfer" | "card" | "cash"; handedTo: "customer" | "someone_else" }) =>
+  delivered: (id: string, body: { method?: "transfer" | "card"; handedTo: "customer" | "someone_else" }) =>
     riderApi<RiderHomeDto>(`/rider/deliveries/${id}/delivered`, body),
   problem: (id: string, reason: CantDeliverReason, note?: string) =>
     riderApi<RiderDeliveryDto>(`/rider/deliveries/${id}/problem`, { reason, note }),

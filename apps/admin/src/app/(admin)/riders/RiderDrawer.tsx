@@ -5,7 +5,7 @@ import type { AdminBranchOption, AdminRiderRow } from "@sidi/shared";
 import { Button, Drawer, PhoneField, SelectField, TextField } from "@sidi/ui";
 import { api } from "@/lib/api";
 import { formatPhone, toKobo } from "@/lib/format";
-import { ErrorNote, Segmented, ToggleRow } from "@/components/ui";
+import { ErrorNote, ToggleRow } from "@/components/ui";
 import styles from "./riders.module.css";
 
 const VEHICLES = [
@@ -15,27 +15,32 @@ const VEHICLES = [
   { value: "car", label: "Car" },
 ];
 
-/** "Add rider" drawer; also edits a rider. */
+/**
+ * "Add rider" drawer; also edits a rider. Riders come from dispatch companies, so there's no
+ * rider type: the design's "Third-party" fields, plus the company.
+ */
 export function RiderDrawer({
   rider,
-  defaultKind,
+  providers,
+  defaultProvider,
   branches,
   onClose,
   onSaved,
 }: {
   rider: AdminRiderRow | null;
-  defaultKind: "in_house" | "third_party";
+  providers: string[];
+  defaultProvider: string;
   branches: AdminBranchOption[];
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
-  const [kind, setKind] = useState<"in_house" | "third_party">(rider?.kind ?? defaultKind);
+  const [provider, setProvider] = useState(rider?.provider ?? defaultProvider);
   const [fullName, setFullName] = useState(rider?.name ?? "");
   const [phone, setPhone] = useState(rider ? formatPhone(rider.phone).replace(/^0/, "") : "");
   const [fee, setFee] = useState(rider?.feePerDelivery ? String(rider.feePerDelivery / 100) : "");
   const [vehicle, setVehicle] = useState(rider?.vehicle ?? "motorbike");
   const [branchId, setBranchId] = useState(rider?.branchId ?? branches[0]?.id ?? "");
-  const [idNumber, setIdNumber] = useState("");
+  const [idNumber, setIdNumber] = useState(rider?.idNumber ?? "");
   const [canBeOffered, setCanBeOffered] = useState(rider?.canBeOffered ?? true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,14 +50,15 @@ export function RiderDrawer({
     event?.preventDefault();
     if (fullName.trim().length < 2) return setError("Enter the rider's full name.");
     if (phone.replace(/\D/g, "").length < 10) return setError("Enter a valid phone number.");
-    if (kind === "third_party" && !fee) return setError("Enter the usual fee per delivery.");
+    if (provider.trim().length < 2) return setError("Enter the dispatch company the rider works for.");
+    if (!fee) return setError("Enter the usual fee per delivery.");
     setBusy(true);
     setError(null);
     const input = {
-      kind,
       fullName: fullName.trim(),
       phone: phone.replace(/\s/g, ""),
-      feePerDelivery: kind === "third_party" ? toKobo(fee) : null,
+      provider: provider.trim(),
+      feePerDelivery: toKobo(fee),
       vehicle,
       branchId: branchId || null,
       idNumber: idNumber.trim() || (rider ? undefined : null),
@@ -101,45 +107,35 @@ export function RiderDrawer({
       }
     >
       <form onSubmit={submit} className={styles.form} noValidate>
-        <div className={styles.group}>
-          <span className={styles.label}>Rider type</span>
-          <Segmented
-            label="Rider type"
-            value={kind}
-            onChange={setKind}
-            options={[
-              { value: "in_house", label: "In-house" },
-              { value: "third_party", label: "Third-party" },
-            ]}
-          />
-          <span className={styles.fine}>
-            {kind === "third_party"
-              ? "Freelance riders we call when our own riders are busy. Paid per delivery."
-              : "Our own riders. They sign in to the rider app with this phone number."}
-          </span>
-        </div>
         <TextField label="Full name" value={fullName} onChange={(event) => setFullName(event.target.value)} />
         <PhoneField
           label="Phone number"
           placeholder="803 123 4567"
           value={phone}
           onChange={(event) => setPhone(event.target.value)}
-          helper={
-            kind === "third_party"
-              ? "We send delivery details to this number by SMS."
-              : "They get a sign-in code on this number."
-          }
+          helper="We send delivery details to this number by SMS. It's also how they sign in to the rider app."
         />
+        <TextField
+          label="Dispatch company"
+          placeholder="The company that sends this rider"
+          list="dispatch-companies"
+          autoComplete="off"
+          value={provider}
+          onChange={(event) => setProvider(event.target.value)}
+        />
+        <datalist id="dispatch-companies">
+          {providers.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
         <div className={styles.row}>
-          {kind === "third_party" && (
-            <TextField
-              label="Usual fee per delivery"
-              inputMode="numeric"
-              placeholder="₦1,000"
-              value={fee ? `₦${Number(fee).toLocaleString("en-NG")}` : ""}
-              onChange={(event) => setFee(event.target.value.replace(/[^\d]/g, ""))}
-            />
-          )}
+          <TextField
+            label="Usual fee per delivery"
+            inputMode="numeric"
+            placeholder="₦1,000"
+            value={fee ? `₦${Number(fee).toLocaleString("en-NG")}` : ""}
+            onChange={(event) => setFee(event.target.value.replace(/[^\d]/g, ""))}
+          />
           <SelectField
             label="Vehicle"
             value={vehicle}

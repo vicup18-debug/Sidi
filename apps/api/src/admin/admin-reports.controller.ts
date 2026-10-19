@@ -351,13 +351,15 @@ export class AdminReportsController {
       }
       case "rider-deliveries": {
         const rows = await this.db
-          .select({ d: deliveries, rider: riders.fullName, kind: riders.kind, number: orders.orderNumber })
+          .select({ d: deliveries, rider: riders.fullName, provider: riders.provider, number: orders.orderNumber })
           .from(deliveries)
           .innerJoin(riders, eq(riders.id, deliveries.riderId))
           .innerJoin(orders, eq(orders.id, deliveries.orderId))
           .where(and(inWindow, isNotNull(deliveries.deliveredAt)))
           .orderBy(asc(deliveries.deliveredAt));
-        const out = [["Rider", "Type", "Order", "Delivered", "Minutes", "Third-party fee", "Collected", "Method"]];
+        const out = [
+          ["Rider", "Dispatch company", "Order", "Delivered", "Minutes", "Rider fee", "Collected", "Method"],
+        ];
         for (const r of rows) {
           const minutes =
             r.d.pickedUpAt && r.d.deliveredAt
@@ -365,7 +367,7 @@ export class AdminReportsController {
               : "";
           out.push([
             r.rider,
-            r.kind === "third_party" ? "Third-party" : "In-house",
+            r.provider ?? "",
             r.number,
             `${day(r.d.deliveredAt!)} ${clock(r.d.deliveredAt!)}`,
             String(minutes),

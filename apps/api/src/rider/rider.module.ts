@@ -28,7 +28,8 @@ const phoneBody = z.object({ phone: z.string().trim().min(7).max(20) });
 const verifyBody = z.object({ phone: z.string().trim().min(7).max(20), code: z.string().trim().min(4).max(10) });
 const dutyBody = z.object({ onDuty: z.boolean() });
 const deliveredBody = z.object({
-  method: z.enum(["transfer", "card", "cash"]).optional(),
+  // Transfer or POS only: dispatch riders don't take cash.
+  method: z.enum(["transfer", "card"]).optional(),
   handedTo: z.enum(["customer", "someone_else"]).default("customer"),
 });
 const problemBody = z.object({
@@ -158,7 +159,7 @@ class RiderController {
   }
 }
 
-/** The rider app (apps/rider), for in-house riders on their phones. */
+/** The rider app (apps/rider), for riders from the dispatch companies, on their phones. */
 @Module({
   imports: [OrdersModule],
   controllers: [RiderController],

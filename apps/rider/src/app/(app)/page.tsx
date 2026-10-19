@@ -77,8 +77,8 @@ export default function DeliveriesPage() {
             <span>On duty</span>
           </p>
           <p className={styles.stat}>
-            <strong>{formatNaira(me.stats.cashHeld)}</strong>
-            <span>Cash held</span>
+            <strong>{formatNaira(me.stats.collected)}</strong>
+            <span>Collected</span>
           </p>
         </div>
       </header>

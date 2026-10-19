@@ -70,6 +70,8 @@ Not designed, built to match the same components: "Set a new password" (from the
 | Settings, payments               | 766:12468 | `/settings?tab=payments`                   | admin/settings-payments.png              |
 | Settings, notifications          | 766:12544 | `/settings?tab=notifications`              | admin/settings-notifications.png         |
 
+**Changed from the design (client decision, October 2026): there are no in-house riders.** Riders, Add rider and the order's Rider card drop the "In-house / Third-party" choice and use the design's third-party layout for every rider, with the rider's dispatch company added. The riders.png, add-rider.png and order-detail PNGs still show the original split.
+
 Not designed, built to match: accept an invite (`/accept-invite`), add a product (`/products?add=1`), the packing slip (`/orders/[id]?print=1`), the rider drawer and cash hand-in on `/riders`, editing a branch, and changing a staff member's role.
 
 ## Riders (apps/rider, port 3002)
@@ -89,5 +91,7 @@ Phone frames (390 × 844). The status bar and home indicator in the frames are t
 | Confirm delivered     | 769:18052 | `/deliveries/[id]/delivered` (pay on delivery)               | rider/confirm-delivered.png     |
 | History               | 769:18109 | `/history`                                                   | rider/history.png               |
 | Account               | 769:18437 | `/account`                                                   | rider/account.png               |
+
+Riders sign in whatever dispatch company they come from. Pay on delivery is transfer or POS only, so "Confirm delivered" has two payment choices (the frame shows a third, Cash), "Cash held" on the header is "Collected", and History and Account have no cash hand-ins.
 
 Not designed, built to match: off duty (`/` with the switch off), a delivery with a problem reported, and "Call your branch" on the sign-in screen.

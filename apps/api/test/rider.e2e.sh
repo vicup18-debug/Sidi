@@ -7,9 +7,8 @@ source "$(dirname "$0")/lib.sh"
 restock
 P="${FAKE_PAYSTACK_URL:-http://localhost:4010}"
 MUSA_PHONE="08035521180"
-reset_ss1047_cash
 sql "update riders set on_duty = false, on_duty_since = null where full_name = 'Musa Ibrahim'" >/dev/null
-sql "delete from verification_codes where phone = '+2348035521180'" >/dev/null
+sql "delete from verification_codes where phone in ('+2348035521180', '+2348051132290')" >/dev/null
 # Deliveries a stopped earlier run left with Musa.
 sql "update deliveries set status = 'delivered', delivered_at = now() where rider_id = (select id from riders where full_name = 'Musa Ibrahim') and status in ('assigned', 'accepted', 'at_branch', 'picked_up', 'en_route')" >/dev/null
 
@@ -43,17 +42,21 @@ echo "--- Sign in"
 RJ="$JARS/rider-musa"
 check "no session: 401" "$(status_of GET /rider/home)" 401
 check "unknown number refused" "$(status_of POST /rider/auth/start "{\"phone\":\"$(random_phone)\"}")" 401
-check "third-party riders don't use the app" "$(status_of POST /rider/auth/start '{"phone":"08051132290"}')" 401
+sql "update riders set user_id = null where full_name = 'Sani Abdullahi'" >/dev/null
+check "any rider staff registered can sign in (account made on first use)" "$(call POST /rider/auth/start '{"phone":"08051132290"}' | json "len(d['devCode'])")" 6
+check "Sani's rider account" "$(sql "select u.role from riders r join users u on u.id = r.user_id where r.full_name = 'Sani Abdullahi'")" rider
+sql "update riders set is_active = false where full_name = 'Kabiru Lawal'" >/dev/null
+check "a rider staff removed can't" "$(status_of POST /rider/auth/start '{"phone":"07038841027"}')" 401
+sql "update riders set is_active = true where full_name = 'Kabiru Lawal'" >/dev/null
 CODE=$(call POST /rider/auth/start "{\"phone\":\"$MUSA_PHONE\"}" | json "d['devCode']")
 check "code sent" "${#CODE}" 6
 check "wrong code refused" "$(status_of POST /rider/auth/verify "{\"phone\":\"$MUSA_PHONE\",\"code\":\"000000\"}")" 400
 H=$(call POST /rider/auth/verify "{\"phone\":\"$MUSA_PHONE\",\"code\":\"$CODE\"}" "$RJ")
-check "verify and start: on duty" "$(echo "$H" | json "d['me']['name'], d['me']['onDuty'], d['me']['kindLabel']")" "Musa Ibrahim True In-house rider"
+check "verify and start: on duty" "$(echo "$H" | json "d['me']['name'], d['me']['onDuty'], d['me']['kindLabel']")" "Musa Ibrahim True [Dispatch company A] rider"
 check "shopper session doesn't open the rider app" "$(status_of GET /rider/home "" "$(signin_ada)")" 401
 check "rider session doesn't open the admin" "$(status_of GET /admin/me "" "$RJ")" 401
 check "nothing assigned yet" "$(echo "$H" | json "d['incoming'], d['current']")" "None None"
-HELD=$(cash_held 'Musa Ibrahim')
-check "cash held, ₦12,300 from SS-1047 included" "$(echo "$H" | json "d['me']['stats']['cashHeld'], d['me']['stats']['cashHeld'] >= 1230000")" "$HELD True"
+BEFORE=$(echo "$H" | json "d['me']['stats']['collected']")
 
 echo "--- New delivery, pay on delivery"
 NUM=$(new_order pay_on_delivery "[{\"variantId\":\"$MUG\",\"quantity\":1},{\"variantId\":\"$APPLE\",\"quantity\":2}]")
@@ -87,10 +90,11 @@ check "shopper sees it on the way" "$(sql "select status from orders where id = 
 check "activity log has the rider's steps" "$(sql "select count(*) from audit_logs where action = 'order_activity' and entity_id = '$ID' and (details->>'text') in ('Musa Ibrahim accepted the delivery', 'Musa Ibrahim arrived at Malali branch', 'Handed to Musa Ibrahim')")" 3
 COLLECT=$(echo "$D" | json "d['collect']")
 check "pay on delivery needs a method" "$(status_of POST "/rider/deliveries/$ID/delivered" '{"handedTo":"customer"}' "$RJ")" 400
-H=$(call POST "/rider/deliveries/$ID/delivered" '{"method":"cash","handedTo":"customer"}' "$RJ")
+check "no cash: transfer or POS only" "$(status_of POST "/rider/deliveries/$ID/delivered" '{"method":"cash","handedTo":"customer"}' "$RJ")" 400
+H=$(call POST "/rider/deliveries/$ID/delivered" '{"method":"transfer","handedTo":"customer"}' "$RJ")
 check "delivered: back to waiting" "$(echo "$H" | json "d['current'], d['me']['stats']['delivered'] >= 1")" "None True"
-check "cash added to what Musa holds" "$(echo "$H" | json "d['me']['stats']['cashHeld']")" "$((HELD + COLLECT))"
-check "payment recorded as cash" "$(sql "select channel from payments where order_id = '$ID' and gateway = 'rider'")" cash
+check "added to what Musa collected today" "$(echo "$H" | json "d['me']['stats']['collected']")" "$((BEFORE + COLLECT))"
+check "payment recorded as a transfer" "$(sql "select channel from payments where order_id = '$ID' and gateway = 'rider'")" bank_transfer
 check "order delivered" "$(sql "select status from orders where id = '$ID'")" delivered
 check "someone else's delivery: 404" "$(status_of GET "/rider/deliveries/$(order_id SS-1042)" "" "$RJ")" 404
 
@@ -112,12 +116,11 @@ check "delivered after all (handed to someone else)" "$(sql "select o.status, d.
 echo "--- History and account"
 HI=$(call GET /rider/history "" "$RJ")
 check "today's history lists both" "$(echo "$HI" | json "d['delivered'] >= 2, d['rows'][0]['orderNumber']")" "True $NUM"
+check "history: transfer collected" "$(echo "$HI" | json "d['collected'] >= $COLLECT, [r['amountLabel'].endswith('transfer') for r in d['rows'] if r['collected']][:1]")" "True [True]"
 check "week range" "$(call GET "/rider/history?range=week" "" "$RJ" | json "d['range'], d['delivered'] >= 2")" "week True"
 AC=$(call GET /rider/account "" "$RJ")
 check "account: usual area and phones" "$(echo "$AC" | json "bool(d['usualArea']), d['me']['phone']")" "True 0803 552 1180"
-call POST "/admin/riders/$MUSA_ID/cash-hand-in" "" "$GM" >/dev/null
-AC=$(call GET /rider/account "" "$RJ")
-check "hand-in confirmed by the branch shows on the account" "$(echo "$AC" | json "d['me']['stats']['cashHeld'], len(d['handIns']) >= 1")" "0 True"
+check "account: dispatch company" "$(echo "$AC" | json "d['me']['kindLabel']")" "[Dispatch company A] rider"
 
 echo "--- Sign out"
 check "sign out" "$(status_of POST /rider/auth/sign-out "" "$RJ")" 200

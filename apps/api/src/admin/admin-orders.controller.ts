@@ -37,8 +37,9 @@ const cancelBody = z.object({
   note: z.string().trim().max(255).optional().nullable(),
 });
 const collectedBody = z.object({ method: z.enum(["transfer", "card", "cash"]).optional() });
+// Pay on delivery: transfer or POS only (dispatch riders don't take cash). Cash is fine at a pickup counter.
 const deliveredBody = z.object({
-  method: z.enum(["transfer", "card", "cash"]).optional(),
+  method: z.enum(["transfer", "card"]).optional(),
   handedTo: z.enum(["customer", "someone_else"]).optional(),
 });
 const packedBody = z.object({ bags: z.number().int().min(1).max(50).optional() });

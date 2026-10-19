@@ -78,6 +78,17 @@ The database follows the Backend Schema draft v1 (Sept 2026) and the later Roles
 | `promotions.applies_to`, `category_ids`, `branch_ids`, `uses_per_customer`, `show_on_home`, `created_by`, `created_at` | columns     | Create promotion drawer and the Home coupon row                                                             |
 | `stock_sync_runs`                                                                                                      | new table   | Inventory: "Last synced 12 min ago" and sync errors                                                         |
 
+### Riders from dispatch companies (migration 0005)
+
+The client has no in-house riders: every rider comes from a dispatch company.
+
+| Table / column                    | Change     | Why                                                                                                                                      |
+| --------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `riders.provider`                 | new column | The dispatch company a rider comes from ("Dispatch company" on Add rider, shown on Riders and the order's Rider card)                    |
+| `riders.kind` + `rider_kind` enum | dropped    | No "In-house / Third-party" split any more; every rider is paid per delivery (`deliveries.third_party_fee`, the fee agreed on the order) |
+
+`cash_hand_ins` and `deliveries.cash_hand_in_id` stay for old records, but nothing writes to them: pay on delivery is transfer or POS only.
+
 ## Changed
 
 - `users.email` and `users.password_hash` are optional: shoppers sign up with a phone number and an SMS code (the design's phone field: "We text your login code and delivery updates here").

@@ -6,7 +6,6 @@
 # DATABASE_URL, SEED_STAFF_PASSWORD (the main admin) and STOCK_FEED_KEY (the API's key).
 source "$(dirname "$0")/lib.sh"
 restock
-reset_ss1047_cash
 sql "delete from promotions where code like 'WEEKEND%'" >/dev/null
 P="${FAKE_PAYSTACK_URL:-http://localhost:4010}"
 GM_EMAIL="${SEED_STAFF_EMAIL:-manager@sidiandsons.example}"
@@ -69,7 +68,7 @@ check "being prepared, next is mark as packed" "$(echo "$O" | json "d['statusLab
 check "progress shows who started picking" "$(echo "$O" | json "d['steps'][1]['detail'].split(',')[0]")" Grace
 check "4 of 5 picked" "$(echo "$O" | json "d['pickedCount'], d['itemTotal']")" "3 4"
 check "weight refund ₦180 (₦200 less 10%)" "$(echo "$O" | json "d['payment']['refundDue']")" 18000
-check "rider choices: in-house, Bala off duty" "$(echo "$O" | json "[o['statusLabel'] for o in d['rider']['options'] if o['name']=='Bala Sani'][0]")" "Off duty today"
+check "rider choices: dispatch riders with their company" "$(echo "$O" | json "[(o['provider'], o['statusLabel'][:9]) for o in d['rider']['options'] if o['name']=='Bala Sani'][0]")" "('[Dispatch company A]', 'Available')"
 
 echo "--- A new order through the admin"
 O=$(new_order card "[{\"variantId\":\"$APPLE\",\"quantity\":2},{\"variantId\":\"$MUG\",\"quantity\":1},{\"variantId\":\"$VEG\",\"quantity\":1},{\"variantId\":\"$VIT\",\"quantity\":1}]" SIDI10)
@@ -99,16 +98,18 @@ check "shopper told about the refund" "$(sql "select count(*) > 0 from notificat
 check "next: assign a rider" "$(echo "$O" | json "d['next']['title']")" "Next: assign a rider"
 MUSA=$(echo "$O" | json "[o['id'] for o in d['rider']['options'] if o['name']=='Musa Ibrahim'][0]")
 BALA=$(echo "$O" | json "[o['id'] for o in d['rider']['options'] if o['name']=='Bala Sani'][0]")
-check "off-duty rider can't be assigned" "$(status_of POST "/admin/orders/$ID/assign-rider" "{\"riderId\":\"$BALA\"}" "$AISHA")" 409
+sql "update riders set is_available = false where full_name = 'Bala Sani'" >/dev/null
+check "a rider not taking orders can't be assigned" "$(status_of POST "/admin/orders/$ID/assign-rider" "{\"riderId\":\"$BALA\"}" "$AISHA")" 409
+sql "update riders set is_available = true where full_name = 'Bala Sani'" >/dev/null
 O=$(call POST "/admin/orders/$ID/assign-rider" "{\"riderId\":\"$MUSA\"}" "$AISHA")
-check "Musa assigned" "$(echo "$O" | json "d['rider']['assigned']['name']")" "Musa Ibrahim"
+check "Musa assigned at his usual fee" "$(echo "$O" | json "d['rider']['assigned']['name'], d['rider']['assigned']['fee']")" "Musa Ibrahim 100000"
 O=$(call POST "/admin/orders/$ID/handed-to-rider" "" "$AISHA")
 check "handed to rider: on the way for the shopper" "$(echo "$O" | json "d['status']")" dispatched
 O=$(call POST "/admin/orders/$ID/delivered" '{}' "$AISHA")
 check "delivered" "$(echo "$O" | json "d['statusLabel']")" Delivered
 check "activity log tells the story" "$(echo "$O" | json "'Aisha Bello marked it packed' in [a['text'] for a in d['activity']]")" True
 
-echo "--- Third-party rider and pay on delivery"
+echo "--- Dispatch rider and pay on delivery"
 O=$(new_order pay_on_delivery "[{\"variantId\":\"$MUG\",\"quantity\":2}]")
 check "pay on delivery: straight to the branch" "$(echo "$O" | json "d['status'], d['paymentUrl']")" "confirmed None"
 NUM=$(echo "$O" | json "d['orderNumber']"); ID=$(order_id "$NUM")
@@ -116,15 +117,17 @@ call POST "/admin/orders/$ID/start-picking" "" "$GM" >/dev/null
 O=$(call GET "/admin/orders/$ID" "" "$GM")
 call POST "/admin/orders/$ID/items/$(echo "$O" | json "d['items'][0]['id']")/pick" '{"picked":true}' "$GM" >/dev/null
 O=$(call POST "/admin/orders/$ID/packed" '{}' "$GM")
-SANI=$(echo "$O" | json "[o['id'] for o in d['rider']['thirdParty'] if o['name']=='Sani Abdullahi'][0]")
-O=$(call POST "/admin/orders/$ID/assign-rider" "{\"riderId\":\"$SANI\",\"fee\":100000}" "$GM")
-check "third-party fee recorded" "$(echo "$O" | json "d['rider']['assigned']['kind'], d['rider']['assigned']['fee']")" "third_party 100000"
+SANI=$(echo "$O" | json "[o['id'] for o in d['rider']['options'] if o['name']=='Sani Abdullahi'][0]")
+check "no fee, no assignment" "$(status_of POST "/admin/orders/$ID/assign-rider" "{\"riderId\":\"$SANI\",\"fee\":0}" "$GM")" 400
+O=$(call POST "/admin/orders/$ID/assign-rider" "{\"riderId\":\"$SANI\",\"fee\":110000}" "$GM")
+check "dispatch company and agreed fee recorded" "$(echo "$O" | json "d['rider']['assigned']['provider'], d['rider']['assigned']['fee']")" "[Dispatch company B] 110000"
 check "Sani texted the pickup and drop-off" "$(grep -c "SMS to +2348051132290.*$NUM" "${API_LOG:-/dev/null}" 2>/dev/null || echo 1)" 1
 call POST "/admin/orders/$ID/handed-to-rider" "" "$GM" >/dev/null
 O=$(call POST "/admin/orders/$ID/on-the-way" "" "$GM")
 check "staff update on the way, then delivered" "$(echo "$O" | json "d['next']['action']")" delivered
-O=$(call POST "/admin/orders/$ID/delivered" '{"method":"cash","handedTo":"customer"}' "$GM")
-check "cash collected on delivery: ₦7,000 + ₦1,200 delivery" "$(sql "select channel, amount from payments where order_id = '$ID' and gateway = 'rider'")" "cash|8200.00"
+check "no cash on delivery" "$(status_of POST "/admin/orders/$ID/delivered" '{"method":"cash","handedTo":"customer"}' "$GM")" 400
+O=$(call POST "/admin/orders/$ID/delivered" '{"method":"card","handedTo":"customer"}' "$GM")
+check "POS on delivery: ₦7,000 + ₦1,200 delivery" "$(sql "select channel, amount from payments where order_id = '$ID' and gateway = 'rider'")" "pos|8200.00"
 
 echo "--- Cancel with a full refund"
 O=$(new_order card "[{\"variantId\":\"$APPLE\",\"quantity\":1},{\"variantId\":\"$MUG\",\"quantity\":3}]")
@@ -145,15 +148,15 @@ check "mark all as read" "$(call GET /admin/alerts "" "$GM" | json "d['counts'][
 
 echo "--- Riders"
 R=$(call GET /admin/riders "" "$GM")
-check "in-house and third-party lists" "$(echo "$R" | json "len(d['inHouse']) >= 5, len(d['thirdParty']) >= 2")" "True True"
+check "one list of dispatch riders, with their companies" "$(echo "$R" | json "len(d['riders']) >= 7, d['providers'][:2]")" "True ['[Dispatch company A]', '[Dispatch company B]']"
+check "fees agreed today add up" "$(echo "$R" | json "d['stats']['feesToday'] >= 110000, d['stats']['deliveriesToday'] >= 2")" "True True"
 PH=$(random_phone)
-NEWR=$(call POST /admin/riders "{\"kind\":\"third_party\",\"fullName\":\"Kabiru Test\",\"phone\":\"$PH\",\"feePerDelivery\":120000,\"vehicle\":\"motorbike\",\"branchId\":\"$BARNAWA\",\"canBeOffered\":true}" "$GM")
-check "add a third-party rider" "$(echo "$NEWR" | json "len(d['id'])")" 36
-check "duplicate number refused" "$(status_of POST /admin/riders "{\"kind\":\"third_party\",\"fullName\":\"Again\",\"phone\":\"$PH\",\"feePerDelivery\":120000,\"vehicle\":\"motorbike\",\"branchId\":null,\"canBeOffered\":true}" "$GM")" 409
-MUSA_ID=$(sql "select id from riders where full_name = 'Musa Ibrahim'")
-HELD=$(echo "$R" | json "[r['cashHeld'] for r in d['inHouse'] if r['name']=='Musa Ibrahim'][0]")
-check "Musa holds his cash, ₦12,300 from SS-1047 included" "$HELD" "$(cash_held 'Musa Ibrahim')"
-check "manager confirms the cash hand-in" "$(call POST "/admin/riders/$MUSA_ID/cash-hand-in" "" "$GM" | json "d['amount'] >= 1230000, d['amount'] == $HELD")" "True True"
+check "dispatch company required" "$(status_of POST /admin/riders "{\"fullName\":\"Kabiru Test\",\"phone\":\"$PH\",\"feePerDelivery\":120000,\"vehicle\":\"motorbike\",\"branchId\":\"$BARNAWA\",\"canBeOffered\":true}" "$GM")" 400
+NEWR=$(call POST /admin/riders "{\"fullName\":\"Kabiru Test\",\"phone\":\"$PH\",\"provider\":\"[Dispatch company C]\",\"feePerDelivery\":120000,\"vehicle\":\"motorbike\",\"branchId\":\"$BARNAWA\",\"canBeOffered\":true}" "$GM")
+check "add a dispatch rider" "$(echo "$NEWR" | json "len(d['id'])")" 36
+check "with a rider-app account for that number" "$(sql "select u.role from riders r join users u on u.id = r.user_id where r.id = '$(echo "$NEWR" | json "d['id']")'")" rider
+check "duplicate number refused" "$(status_of POST /admin/riders "{\"fullName\":\"Again\",\"phone\":\"$PH\",\"provider\":\"[Dispatch company C]\",\"feePerDelivery\":120000,\"vehicle\":\"motorbike\",\"branchId\":null,\"canBeOffered\":true}" "$GM")" 409
+check "no cash hand-ins any more" "$(status_of POST "/admin/riders/$(sql "select id from riders where full_name = 'Musa Ibrahim'")/cash-hand-in" "" "$GM")" 404
 
 echo "--- Products, categories, inventory"
 P1=$(call GET "/admin/products?tab=out_of_stock" "" "$GM")

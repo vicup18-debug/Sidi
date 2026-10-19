@@ -65,7 +65,7 @@ export function PaymentsTab({
         <ToggleRow
           boxed={false}
           title="Pay on delivery or at pickup"
-          detail="Only for products allowed in Products. Riders take transfer, card or cash."
+          detail="Only for products allowed in Products. On delivery: transfer or POS to the rider, no cash. At pickup: transfer, POS or cash at the counter."
           checked={p.payOnDelivery}
           onChange={(payOnDelivery) => set({ payOnDelivery })}
         />
@@ -84,15 +84,6 @@ export function PaymentsTab({
           value={naira(p.refundApprovalAbove)}
           onChange={(e) => set({ refundApprovalAbove: fromNaira(e.target.value) })}
           helper="Smaller refunds go through automatically."
-        />
-      </Section>
-      <Section title="Pay on delivery" detail="Money collected by riders.">
-        <ToggleRow
-          boxed={false}
-          title="Riders hand in cash at the end of each shift"
-          detail="Shown on the Riders page so branch managers can check it."
-          checked={p.ridersHandInCash}
-          onChange={(ridersHandInCash) => set({ ridersHandInCash })}
         />
       </Section>
     </>

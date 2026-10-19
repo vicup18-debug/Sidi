@@ -359,7 +359,11 @@ export class FulfilmentService {
 
   // ---------- Riders ----------
 
-  /** "Assign Musa" (in-house) or "Assign Sani" (third-party, with the fee agreed). */
+  /**
+   * "Assign Sani": a rider from a dispatch company, booked by phone or WhatsApp, with the fee
+   * agreed. The rider gets an SMS and sees it in the rider app ("New delivery"); staff can
+   * also move it along here for riders who don't use the app.
+   */
   async assignRider(actor: Actor, orderId: string, input: { riderId: string; fee?: number | null }): Promise<void> {
     await this.db.transaction(async (tx) => {
       const order = await this.lock(tx, orderId, actor);
@@ -369,24 +373,17 @@ export class FulfilmentService {
       }
       const [rider] = await tx.select().from(riders).where(eq(riders.id, input.riderId));
       if (!rider || !rider.isActive) throw new NotFoundException("Rider not found");
-      if (rider.kind === "in_house" && (!rider.onDuty || !rider.isAvailable)) {
-        throw new ConflictException(`${rider.fullName} is off duty.`);
-      }
-      const fee =
-        rider.kind === "third_party"
-          ? (input.fee ?? (rider.feePerDelivery ? nairaToKobo(rider.feePerDelivery) : null))
-          : null;
-      if (rider.kind === "third_party" && (fee === null || fee <= 0)) {
-        throw new BadRequestException("Enter the fee agreed for this delivery.");
-      }
+      if (!rider.isAvailable) throw new ConflictException(`${rider.fullName} isn't taking orders right now.`);
+      const fee = input.fee ?? (rider.feePerDelivery ? nairaToKobo(rider.feePerDelivery) : null);
+      if (fee === null || fee <= 0) throw new BadRequestException("Enter the fee agreed for this delivery.");
       const values = {
         riderId: rider.id,
-        status: rider.kind === "third_party" ? ("accepted" as const) : ("assigned" as const),
+        status: "assigned" as const,
         assignedAt: new Date(),
         assignedBy: actor.id,
-        acceptedAt: rider.kind === "third_party" ? new Date() : null,
+        acceptedAt: null,
         arrivedAtBranchAt: null,
-        thirdPartyFee: fee !== null ? koboToNaira(fee).toFixed(2) : null,
+        thirdPartyFee: koboToNaira(fee).toFixed(2),
       };
       await tx
         .insert(deliveries)
@@ -396,16 +393,14 @@ export class FulfilmentService {
         tx,
         order.id,
         actor.id,
-        rider.kind === "third_party"
-          ? `${rider.fullName} (third-party) assigned, fee ${formatNaira(fee!)}`
-          : `${rider.fullName} assigned`,
+        `${rider.fullName}${rider.provider ? ` (${rider.provider})` : ""} assigned, fee ${formatNaira(fee)}`,
       );
-      if (rider.kind === "third_party") await this.textThirdParty(tx, order, rider.phone);
+      await this.textRider(tx, order, rider.phone);
     });
   }
 
-  /** Third-party riders have no app: "Sani gets an SMS with the pickup and drop-off details". */
-  private async textThirdParty(tx: DbOrTx, order: Order, phone: string): Promise<void> {
+  /** "Sani gets an SMS with the pickup and drop-off details" (and the rider app link). */
+  private async textRider(tx: DbOrTx, order: Order, phone: string): Promise<void> {
     const [row] = await tx
       .select({ branch: branches, customer: users })
       .from(orders)
@@ -418,20 +413,21 @@ export class FulfilmentService {
     if (!row) return;
     const collect =
       order.paymentMethod === "pay_on_delivery"
-        ? ` Collect ${formatNaira(nairaToKobo(order.totalAmount) - nairaToKobo(order.refundDue))}.`
+        ? ` Collect ${formatNaira(nairaToKobo(order.totalAmount) - nairaToKobo(order.refundDue))} by transfer or POS, no cash.`
         : " Paid online, nothing to collect.";
+    const riderAppUrl = process.env.RIDER_APP_URL?.trim();
     const drop = address
       ? `${address.fullName}, ${[address.line1, address.area].filter(Boolean).join(", ")} (${displayPhone(address.phone)})`
       : row.customer.fullName;
     await this.messaging
       .sms({
         to: phone,
-        text: `Sidi and Sons delivery ${order.orderNumber}. Pick up: ${row.branch.name} branch, ${row.branch.address}. Drop off: ${drop}.${collect}`,
+        text: `Sidi and Sons delivery ${order.orderNumber}. Pick up: ${row.branch.name} branch, ${row.branch.address}. Drop off: ${drop}.${collect}${riderAppUrl ? ` Rider app: ${riderAppUrl}` : ""}`,
       })
       .catch((error: unknown) => this.logger.warn(`SMS to rider failed: ${String(error)}`));
   }
 
-  /** The order leaves the branch with the rider (in-house rider "Start delivery", or staff for third-party). */
+  /** The order leaves the branch with the rider ("Start delivery" in the rider app, or staff). */
   async handedToRider(actor: Actor, orderId: string, options: { onTheWay?: boolean } = {}): Promise<void> {
     await this.db.transaction(async (tx) => {
       const order = await this.lock(tx, orderId, actor);
@@ -451,7 +447,7 @@ export class FulfilmentService {
     });
   }
 
-  /** Third-party: "Staff update On the way and Delivered for this order." */
+  /** Staff, for riders not using the app: "On the way". */
   async onTheWay(actor: Actor, orderId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       const order = await this.lock(tx, orderId, actor);
@@ -461,11 +457,14 @@ export class FulfilmentService {
     });
   }
 
-  /** Delivered: by the rider ("Confirm delivered") or staff (third-party). */
+  /**
+   * Delivered: by the rider ("Confirm delivered") or staff. Pay on delivery is by transfer or
+   * POS only: dispatch riders don't carry cash for Sidi and Sons.
+   */
   async delivered(
     actor: Actor,
     orderId: string,
-    collection?: { method: "transfer" | "card" | "cash"; handedTo: "customer" | "someone_else" },
+    collection?: { method: "transfer" | "card"; handedTo: "customer" | "someone_else" },
   ): Promise<void> {
     await this.db.transaction(async (tx) => {
       const order = await this.lock(tx, orderId, actor);
@@ -474,6 +473,9 @@ export class FulfilmentService {
       const pod = order.paymentMethod === "pay_on_delivery";
       if (pod) {
         if (!collection) throw new BadRequestException("Say how the customer paid.");
+        if ((collection.method as string) === "cash") {
+          throw new BadRequestException("Delivery orders are paid by transfer or POS, not cash.");
+        }
         await this.payments.recordCollection(tx, order, collection.method, amount);
       }
       await tx

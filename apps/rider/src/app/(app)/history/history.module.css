@@ -60,15 +60,15 @@
   font: 700 22px/30px var(--font-heading);
   white-space: nowrap;
 }
-.cash {
+.collected {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: 14px var(--space-4);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-warning-subtle);
+  background: var(--color-bg-success-subtle);
 }
-.cashIcon {
+.collectedIcon {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -77,23 +77,23 @@
   height: 40px;
   border-radius: 20px;
   background: var(--color-bg-surface);
-  color: var(--color-text-warning);
+  color: var(--color-text-success);
 }
-.cashIcon svg {
+.collectedIcon svg {
   width: 20px;
   height: 20px;
 }
-.cash div {
+.collected div {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.cash strong {
+.collected strong {
   font-size: 16px;
   font-weight: 600;
   line-height: 24px;
 }
-.cash span {
+.collected span {
   color: var(--color-text-secondary);
   font-size: 12px;
   line-height: 16px;
@@ -150,8 +150,8 @@
   font-weight: 500;
   line-height: 16px;
 }
-.amountCash {
-  color: var(--color-text-warning);
+.amountCollected {
+  color: var(--color-text-success);
 }
 .empty {
   padding: var(--space-6) 0;

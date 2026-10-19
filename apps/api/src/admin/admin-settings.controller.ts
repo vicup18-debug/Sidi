@@ -54,7 +54,6 @@ const settingsBody = z.object({
     payOnDelivery: z.boolean(),
     refundAutomatically: z.boolean(),
     refundApprovalAbove: kobo,
-    ridersHandInCash: z.boolean(),
   }),
   alerts: z.object({
     newOrderPopup: z.boolean(),

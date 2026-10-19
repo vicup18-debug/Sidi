@@ -17,6 +17,7 @@ What this first build covers and what's left, in a sensible order.
 - Shopper additions from the restored Figma page: checkout after closing time, address outside the delivery area, pay on delivery (when every item allows it), free-delivery coupons and the "Coupons for you" row on Home, per-product return windows.
 - Admin (`apps/admin`), all 24 frames: staff sign-in and invites (roles and branches enforced on every endpoint), dashboard, new-order pop-up and notifications, orders with picking, weighing, unavailable items, refunds, rider assignment (in-house or third party) and cancel, riders with cash hand-ins, products, categories, inventory with the stock-system feed, promotions, customers, reports with CSV downloads, and settings (delivery fee and hours, branches and staff, payment methods, notifications).
 - Rider app (`apps/rider`), all 11 frames: SMS sign-in, duty switch, new delivery (rings while the app is open), collect at the branch, delivery with slide to confirm, can't deliver, confirm delivered with pay on delivery, history and account. Installable from the phone browser.
+- Riders from dispatch companies (client decision: no in-house riders): staff book a rider by phone or WhatsApp, record the company and the fee agreed, and assign them on the order. The rider gets an SMS and can use the rider app; staff update riders who don't. Pay on delivery is transfer or POS only.
 - Seeded with the design's catalogue, branches, demo shopper, staff and riders. Pricing unit tests and API checks for sign-in, account, orders, payments (against a fake Paystack), admin and the rider app; CI.
 
 ## Next, in order
@@ -34,5 +35,6 @@ What this first build covers and what's left, in a sensible order.
 - "Mobile money" on the design: Paystack only offers it in Ghana and Kenya. For Nigeria, replace it with USSD or "Pay with bank"? Until then that option shows every channel the account has.
 - Delivery fee rule: staff now set it in Admin → Settings (seeded with the design's ₦300 + ₦215/km, rounded to ₦100, between ₦700 and ₦3,000). Is that the real rule? Maximum distance is still a placeholder (25km).
 - Should SIDI10 really be first-order only, as the cart copy says?
-- Riders: both in-house riders (rider app) and third-party riders (assigned in the admin, no app) are built, as the design shows. Which third-party partners, and at what fee?
+- Dispatch companies: which ones (the seed uses "[Dispatch company A]" and "[Dispatch company B]"), their usual fee per delivery, and whether any offer a booking API worth connecting later.
+- Card (POS) on delivery: whose POS terminals do the riders carry, and how does the money reach Sidi and Sons?
 - The sign-in design includes email + password and Google as well as phone codes. All three are built; does the client want all three?

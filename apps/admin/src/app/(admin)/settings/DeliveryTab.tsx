@@ -178,7 +178,7 @@ export function DeliveryTab({
         <ToggleRow
           boxed={false}
           title="Allow pay on delivery or at pickup"
-          detail="Only for products switched on in Products. Riders accept transfer, card or cash."
+          detail="Only for products switched on in Products. Dispatch riders take transfer or POS, no cash."
           checked={form.payments.payOnDelivery}
           onChange={(payOnDelivery) => update({ payments: { ...form.payments, payOnDelivery } })}
         />

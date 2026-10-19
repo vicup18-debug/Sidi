@@ -362,19 +362,13 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     return stale.length;
   }
 
-  /** An on-duty in-house rider, preferring the branch's own. */
+  /** A rider taking orders, preferring one on duty in the rider app and near the branch. */
   private async pickRider(tx: DbOrTx, branchId: string): Promise<string | null> {
     const rows = await tx
-      .select({ id: riders.id, branchId: riders.branchId })
+      .select({ id: riders.id, branchId: riders.branchId, onDuty: riders.onDuty })
       .from(riders)
-      .where(
-        and(
-          eq(riders.kind, "in_house"),
-          eq(riders.isActive, true),
-          eq(riders.isAvailable, true),
-          eq(riders.onDuty, true),
-        ),
-      );
+      .where(and(eq(riders.isActive, true), eq(riders.isAvailable, true)));
+    rows.sort((x, y) => Number(y.onDuty) - Number(x.onDuty));
     return (rows.find((row) => row.branchId === branchId) ?? rows[0])?.id ?? null;
   }
 

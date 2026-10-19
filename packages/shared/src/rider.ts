@@ -8,10 +8,12 @@ export interface RiderMeDto {
   firstName: string;
   initials: string;
   phone: string;
+  /** "Kwik Delivery rider", or "Dispatch rider" */
   kindLabel: string;
   greeting: string;
   onDuty: boolean;
-  stats: { delivered: number; onDutyLabel: string; cashHeld: Kobo };
+  /** collected: pay on delivery taken today (transfer or POS), for settling with the branch. */
+  stats: { delivered: number; onDutyLabel: string; collected: Kobo };
 }
 
 export type RiderDeliveryStage = "assigned" | "accepted" | "at_branch" | "en_route" | "problem";
@@ -63,18 +65,17 @@ export interface RiderHistoryDto {
   delivered: number;
   averageLabel: string;
   onDutyLabel: string;
-  cashToHandIn: Kobo;
-  rows: { orderNumber: string; place: string; time: string; amountLabel: string; cash: boolean }[];
+  /** Pay on delivery collected in this period (transfer or POS). */
+  collected: Kobo;
+  rows: { orderNumber: string; place: string; time: string; amountLabel: string; collected: boolean }[];
 }
 
 export interface RiderAccountDto {
   me: RiderMeDto;
   usualArea: string;
-  lastHandIn: string | null;
   week: { deliveries: number; avgMinutes: number | null };
   branchManagerPhone: string | null;
   headOfficePhone: string | null;
-  handIns: { amount: Kobo; to: string; when: string }[];
 }
 
 export type CantDeliverReason = "not_answering" | "wrong_address" | "refused" | "other";

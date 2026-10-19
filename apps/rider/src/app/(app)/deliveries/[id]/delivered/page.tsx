@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CircleAlert, CircleCheck, Ellipsis, Tag } from "lucide-react";
+import { CircleAlert, CircleCheck, Tag } from "lucide-react";
 import { formatNaira, type RiderDeliveryDto } from "@sidi/shared";
 import { Badge, Button, Chip, cx } from "@sidi/ui";
 import { RouteMap } from "@/components/RouteMap";
@@ -11,26 +11,22 @@ import { ApiError, api } from "@/lib/api";
 import { useRider } from "@/lib/rider";
 import styles from "../delivery.module.css";
 
-type Method = "transfer" | "card" | "cash";
+/** Transfer or POS only: dispatch riders don't take cash for Sidi & Sons. */
+type Method = "transfer" | "card";
 
 const METHODS: { value: Method; label: string; icon: typeof Tag; hint: (name: string) => string }[] = [
   {
     value: "transfer",
     label: "Transfer",
     icon: CircleCheck,
-    hint: () => "Check the transfer has arrived before you leave.",
+    hint: () => "Check the transfer has arrived before you leave. No cash: Sidi & Sons doesn't take cash on delivery.",
   },
   {
     value: "card",
     label: "Card (POS)",
     icon: Tag,
-    hint: () => "Wait for the POS to print a successful receipt before you leave.",
-  },
-  {
-    value: "cash",
-    label: "Cash",
-    icon: Ellipsis,
-    hint: (name) => `Count the cash with ${name}. You hand it in to your manager at the end of your shift.`,
+    hint: () =>
+      "Wait for the POS to print a successful receipt before you leave. No cash: Sidi & Sons doesn't take cash on delivery.",
   },
 ];
 

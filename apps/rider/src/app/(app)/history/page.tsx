@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Check, ShoppingCart } from "lucide-react";
+import { Check, CircleCheck } from "lucide-react";
 import { formatNaira, type RiderHistoryDto } from "@sidi/shared";
 import { cx } from "@sidi/ui";
 import { TabBar } from "@/components/TabBar";
@@ -15,7 +15,7 @@ const RANGES = [
   { value: "week", label: "This week" },
 ] as const;
 
-/** "Rider: History": today's or this week's deliveries, and cash to hand in. */
+/** "Rider: History": today's or this week's deliveries, and what was collected on delivery. */
 export default function HistoryPage() {
   return (
     <Suspense fallback={<Loading />}>
@@ -85,14 +85,14 @@ function History() {
                 </p>
               </div>
             </section>
-            {current.cashToHandIn > 0 && (
-              <div className={styles.cash}>
-                <span className={styles.cashIcon}>
-                  <ShoppingCart aria-hidden strokeWidth={2} />
+            {current.collected > 0 && (
+              <div className={styles.collected}>
+                <span className={styles.collectedIcon}>
+                  <CircleCheck aria-hidden strokeWidth={2} />
                 </span>
                 <div>
-                  <strong>Hand in {formatNaira(current.cashToHandIn)} cash</strong>
-                  <span>Before you sign off. Your manager confirms it.</span>
+                  <strong>{formatNaira(current.collected)} collected on delivery</strong>
+                  <span>By transfer or POS, straight to Sidi &amp; Sons. Nothing to hand in.</span>
                 </div>
               </div>
             )}
@@ -115,7 +115,7 @@ function History() {
                       {row.time}
                     </span>
                   </span>
-                  <span className={cx(styles.amount, row.cash && styles.amountCash)}>{row.amountLabel}</span>
+                  <span className={cx(styles.amount, row.collected && styles.amountCollected)}>{row.amountLabel}</span>
                 </li>
               ))}
             </ul>

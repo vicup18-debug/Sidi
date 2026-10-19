@@ -44,7 +44,7 @@ function payOnDelivery(delivery: boolean) {
     value: "pay_on_delivery" as PaymentMethod,
     title: delivery ? "Pay on delivery" : "Pay at pickup",
     description: delivery
-      ? "Pay the rider by transfer, card or cash when your order arrives. Shown because every item in your cart allows it."
+      ? "Pay the rider by bank transfer or card (POS) when your order arrives. No cash on delivery. Shown because every item in your cart allows it."
       : "Pay by transfer, card or cash when you collect your order. Shown because every item in your cart allows it.",
   };
 }

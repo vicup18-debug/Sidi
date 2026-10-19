@@ -214,62 +214,84 @@ export async function seedStaff(db: Database, branchIds: Map<string, string>) {
 
 // ---------- Riders (Riders frame) ----------
 
-const RIDERS = [
+// PLACEHOLDER dispatch companies until Sidi and Sons names its delivery partners. There are no
+// in-house riders: every rider comes from a dispatch company and is paid per delivery.
+const DISPATCH_A = "[Dispatch company A]";
+const DISPATCH_B = "[Dispatch company B]";
+
+const RIDERS: {
+  key: string;
+  fullName: string;
+  phone: string;
+  provider: string;
+  branch: string;
+  areas?: string[];
+  /** Minutes on duty in the rider app; null: not signed in. */
+  onDuty: number | null;
+  fee: number;
+}[] = [
   {
     key: "musa",
     fullName: "Musa Ibrahim",
     phone: "+2348035521180",
+    provider: DISPATCH_A,
     branch: "malali",
     areas: ["malali", "ungwan-rimi"],
     onDuty: 260,
-    kind: "in_house" as const,
+    fee: 1000,
   },
   {
     key: "chinedu",
     fullName: "Chinedu Okeke",
     phone: "+2348120194433",
+    provider: DISPATCH_A,
     branch: "malali",
     onDuty: 300,
-    kind: "in_house" as const,
+    fee: 1000,
   },
   {
     key: "yusuf",
     fullName: "Yusuf Danjuma",
     phone: "+2347064489012",
+    provider: DISPATCH_B,
     branch: "barnawa",
     onDuty: 320,
-    kind: "in_house" as const,
+    fee: 1200,
   },
   {
     key: "peter",
     fullName: "Peter Audu",
     phone: "+2349052276610",
+    provider: DISPATCH_B,
     branch: "barnawa",
     onDuty: 240,
-    kind: "in_house" as const,
+    fee: 1200,
   },
   {
     key: "bala",
     fullName: "Bala Sani",
     phone: "+2348136602047",
+    provider: DISPATCH_A,
     branch: "ungwan-rimi",
     onDuty: null,
-    kind: "in_house" as const,
+    fee: 1000,
   },
   {
     key: "sani",
     fullName: "Sani Abdullahi",
     phone: "+2348051132290",
+    provider: DISPATCH_B,
     branch: "malali",
-    kind: "third_party" as const,
+    onDuty: null,
     fee: 1000,
   },
   {
     key: "kabiru",
     fullName: "Kabiru Lawal",
     phone: "+2347038841027",
+    provider: DISPATCH_B,
     branch: "barnawa",
-    kind: "third_party" as const,
+    onDuty: null,
     fee: 1200,
   },
 ];
@@ -280,35 +302,34 @@ export async function seedRiders(db: Database, branchIds: Map<string, string>): 
   // The earlier demo Musa had another number.
   await db.update(users).set({ phone: "+2348035521180" }).where(eq(users.phone, "+2348055550100"));
   for (const r of RIDERS) {
-    let userId: string | null = null;
-    if (r.kind === "in_house") {
-      const [user] = await db
-        .insert(users)
-        .values({ phone: r.phone, fullName: r.fullName, role: "rider", phoneVerifiedAt: new Date() })
-        .onConflictDoUpdate({ target: users.phone, set: { fullName: r.fullName, role: "rider" } })
-        .returning();
-      userId = user!.id;
-    }
+    // Every rider can sign in to the rider app with their number.
+    const [user] = await db
+      .insert(users)
+      .values({ phone: r.phone, fullName: r.fullName, role: "rider", phoneVerifiedAt: new Date() })
+      .onConflictDoUpdate({ target: users.phone, set: { fullName: r.fullName, role: "rider" } })
+      .returning();
+    const userId = user!.id;
     const values = {
-      kind: r.kind,
       fullName: r.fullName,
       phone: r.phone,
+      provider: r.provider,
       branchId: branchIds.get(r.branch)!,
-      areaBranchIds: "areas" in r && r.areas ? r.areas.map((a) => branchIds.get(a)!) : [branchIds.get(r.branch)!],
+      areaBranchIds: r.areas ? r.areas.map((a) => branchIds.get(a)!) : [branchIds.get(r.branch)!],
       vehicle: "motorbike",
-      feePerDelivery: "fee" in r && r.fee ? r.fee.toFixed(2) : null,
+      feePerDelivery: r.fee.toFixed(2),
       isAvailable: true,
       isActive: true,
-      onDuty: "onDuty" in r && typeof r.onDuty === "number",
-      onDutySince: "onDuty" in r && typeof r.onDuty === "number" ? minutesAgo(r.onDuty) : null,
+      onDuty: r.onDuty !== null,
+      onDutySince: r.onDuty !== null ? minutesAgo(r.onDuty) : null,
     };
-    let [existing] = userId
-      ? await db.select().from(riders).where(eq(riders.userId, userId))
-      : await db
-          .select()
-          .from(riders)
-          .where(and(eq(riders.phone, r.phone), eq(riders.kind, "third_party")));
-    if (existing) [existing] = await db.update(riders).set(values).where(eq(riders.id, existing.id)).returning();
+    let [existing] = await db.select().from(riders).where(eq(riders.userId, userId));
+    existing ??= (await db.select().from(riders).where(eq(riders.phone, r.phone)))[0];
+    if (existing)
+      [existing] = await db
+        .update(riders)
+        .set({ ...values, userId })
+        .where(eq(riders.id, existing.id))
+        .returning();
     else
       [existing] = await db
         .insert(riders)
@@ -464,7 +485,8 @@ interface DemoOrder {
   rider?: string;
   picked?: string[];
   weighed?: Record<string, number>;
-  cash?: boolean;
+  /** Pay on delivery, collected by transfer. */
+  collected?: boolean;
   card?: boolean;
   note?: string;
   cancelled?: { reason: string; after: number };
@@ -782,7 +804,7 @@ export async function seedDemo(db: Database, branchIds: Map<string, string>, var
       times: { picking: 5, packed: 25, dispatched: 40 },
       pickedBy: "yakubu@sidiandsons.ng",
     },
-    // Musa's pay-on-delivery drop at Kabala Costain: ₦12,300 cash to hand in.
+    // Musa's pay-on-delivery drop at Kabala Costain: ₦12,300 by transfer to the rider.
     {
       number: "SS-1047",
       customer: "halima",
@@ -795,7 +817,7 @@ export async function seedDemo(db: Database, branchIds: Map<string, string>, var
       deliveryFee: 1000,
       km: "3.3",
       address: "Other",
-      cash: true,
+      collected: true,
       lines: [
         ["ceramic-mug", 2, 3500],
         ["household-bleach", 1, 4300],
@@ -1076,7 +1098,7 @@ export async function seedDemo(db: Database, branchIds: Map<string, string>, var
         cardBrand: demo.card ? "visa" : null,
         cardLast4: demo.card ? "4417" : null,
       });
-    } else if (demo.cash && t("delivered")) {
+    } else if (demo.collected && t("delivered")) {
       await db.insert(payments).values({
         orderId: id,
         gateway: "rider",
@@ -1084,7 +1106,7 @@ export async function seedDemo(db: Database, branchIds: Map<string, string>, var
         amount: total.toFixed(2),
         status: "successful",
         paidAt: t("delivered"),
-        channel: "cash",
+        channel: "bank_transfer",
       });
     }
 
@@ -1109,8 +1131,9 @@ export async function seedDemo(db: Database, branchIds: Map<string, string>, var
         pickedUpAt: t("dispatched"),
         deliveredAt: t("delivered"),
         bags: Math.max(1, Math.ceil(lines.reduce((n, l) => n + l.quantity, 0) / 8)),
-        collectedMethod: demo.cash ? "cash" : null,
-        collectedAmount: demo.cash ? total.toFixed(2) : null,
+        collectedMethod: demo.collected ? "transfer" : null,
+        collectedAmount: demo.collected ? total.toFixed(2) : null,
+        thirdPartyFee: riderId ? (RIDERS.find((r) => r.key === demo.rider)?.fee.toFixed(2) ?? null) : null,
         handedTo: t("delivered") ? "customer" : null,
       });
     }
