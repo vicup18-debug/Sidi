@@ -65,6 +65,8 @@ check "New delivery screen: the incoming order" "$(echo "$H" | json "d['incoming
 check "pickup at Malali, packing" "$(echo "$H" | json "d['incoming']['branch']['name'], d['incoming']['packingBadge']")" "Malali Packing, 5 min"
 check "drop-off with landmark" "$(echo "$H" | json "d['incoming']['dropOff']['line'], '|', d['incoming']['dropOff']['landmark']")" "14 Isa Kaita Road, Malali | Opposite the mosque"
 check "4.2km, about 15 minutes away" "$(echo "$H" | json "d['incoming']['distanceKm'], d['incoming']['awayLabel']")" "4.2 About 15 minutes away"
+check "what's in the bags" "$(echo "$H" | json "[(l['name'], l['quantity']) for l in d['incoming']['lines']], d['incoming']['items']")" "[('Ceramic mug', 1), ('Green apples', 2)] 3"
+check "Call the branch: the manager until the branch has a line" "$(echo "$H" | json "d['incoming']['branch']['phone']")" "$(sql "select coalesce(b.phone, (select u.phone from users u join user_branch_assignments a on a.user_id = u.id where a.branch_id = b.id and u.role = 'store_admin' and u.phone is not null limit 1)) from branches b where b.name = 'Malali'")"
 check "collect on delivery" "$(echo "$H" | json "d['incoming']['payOnDelivery'], d['incoming']['collect'] > 0")" "True True"
 D=$(call POST "/rider/deliveries/$ID/accept" "" "$RJ")
 check "accepted: heading to the branch" "$(echo "$D" | json "d['stage']")" accepted

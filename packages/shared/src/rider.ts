@@ -44,6 +44,8 @@ export interface RiderDeliveryDto {
   collect: Kobo;
   bags: number;
   items: number;
+  /** What's in the bags. */
+  lines: { name: string; quantity: number }[];
   assignedBy: string;
 }
 

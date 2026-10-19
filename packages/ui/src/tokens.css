@@ -44,6 +44,7 @@
   --color-bg-warning-subtle: #fffaeb; /* amber/50 */
   --color-text-error: #b42318; /* crimson/600 */
   --color-bg-error-subtle: #fef3f2; /* crimson/50 */
+  --color-status-online: #4cd980; /* green/400: the rider's "On duty" dot on blue */
 
   /* Borders */
   --color-border-default: #d5dae3; /* gray/200 */

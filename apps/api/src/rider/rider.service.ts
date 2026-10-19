@@ -171,8 +171,9 @@ export class RiderService {
       )
       .orderBy(asc(deliveries.assignedAt));
     if (!rows.length) return [];
-    const counts = await this.db
-      .select({ orderId: orderItems.orderId, n: sql<number>`sum(${orderItems.quantity})::int` })
+    // What's in the bags, for "2 bags, 5 items" and its list (unavailable items were left out).
+    const lines = await this.db
+      .select({ orderId: orderItems.orderId, name: orderItems.productNameSnapshot, quantity: orderItems.quantity })
       .from(orderItems)
       .where(
         and(
@@ -183,7 +184,23 @@ export class RiderService {
           eq(orderItems.unavailable, false),
         ),
       )
-      .groupBy(orderItems.orderId);
+      .orderBy(asc(orderItems.position));
+    // "Call the branch": the branch line, or its manager's phone until the branch has one.
+    const managers = await this.db
+      .select({ branchId: userBranchAssignments.branchId, phone: users.phone })
+      .from(userBranchAssignments)
+      .innerJoin(users, eq(users.id, userBranchAssignments.userId))
+      .where(
+        and(
+          inArray(
+            userBranchAssignments.branchId,
+            rows.map((r) => r.branch.id),
+          ),
+          eq(users.role, "store_admin"),
+          eq(users.isActive, true),
+          isNotNull(users.phone),
+        ),
+      );
     return rows.map(({ delivery, order, branch, customer, address }) => {
       const km = order.deliveryDistanceKm ? Number(order.deliveryDistanceKm) : null;
       const packed = order.status === "packed" || order.status === "dispatched";
@@ -197,7 +214,8 @@ export class RiderService {
             : delivery.status === "accepted"
               ? "accepted"
               : "assigned";
-      const items = counts.find((c) => c.orderId === order.id)?.n ?? 0;
+      const mine = lines.filter((line) => line.orderId === order.id);
+      const items = mine.reduce((sum, line) => sum + line.quantity, 0);
       const recipient = address?.fullName ?? customer.fullName;
       return {
         id: order.id,
@@ -206,7 +224,7 @@ export class RiderService {
         branch: {
           name: branch.name,
           address: branch.address,
-          phone: branch.phone,
+          phone: branch.phone ?? managers.find((m) => m.branchId === branch.id)?.phone ?? null,
           latitude: branch.latitude ? Number(branch.latitude) : null,
           longitude: branch.longitude ? Number(branch.longitude) : null,
         },
@@ -233,6 +251,7 @@ export class RiderService {
         collect: order.paymentMethod === "pay_on_delivery" ? FulfilmentService.collectFor(order) : 0,
         bags: delivery.bags ?? Math.max(1, Math.ceil(items / 8)),
         items,
+        lines: mine.map((line) => ({ name: line.name, quantity: line.quantity })),
         assignedBy: `${branch.name} branch`,
       };
     });
@@ -271,14 +290,12 @@ export class RiderService {
         .update(riders)
         .set({ onDuty, onDutySince: onDuty ? new Date() : null })
         .where(eq(riders.id, rider.id));
-      await this.db
-        .insert(auditLogs)
-        .values({
-          actorUserId: user.id,
-          action: onDuty ? "duty_on" : "duty_off",
-          entityType: "rider",
-          entityId: rider.id,
-        });
+      await this.db.insert(auditLogs).values({
+        actorUserId: user.id,
+        action: onDuty ? "duty_on" : "duty_off",
+        entityType: "rider",
+        entityId: rider.id,
+      });
     }
     return this.home(user);
   }
