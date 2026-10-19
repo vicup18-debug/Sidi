@@ -411,9 +411,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       case "paid":
       case "confirmed":
         current = 1;
-        detail = order.placedAfterHours && !order.pickingStartedAt
-          ? "We'll pack it when the branch opens"
-          : "Our team is picking your items";
+        detail =
+          order.placedAfterHours && !order.pickingStartedAt
+            ? "We'll pack it when the branch opens"
+            : "Our team is picking your items";
         break;
       case "packed":
         current = 3;

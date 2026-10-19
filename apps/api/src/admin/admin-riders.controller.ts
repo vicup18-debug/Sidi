@@ -15,7 +15,14 @@ import {
 } from "@nestjs/common";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { displayPhone, koboToNaira, nairaToKobo, normalisePhone, type AdminRiderRow, type AdminRidersDto } from "@sidi/shared";
+import {
+  displayPhone,
+  koboToNaira,
+  nairaToKobo,
+  normalisePhone,
+  type AdminRiderRow,
+  type AdminRidersDto,
+} from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database } from "../db/client";
 import { auditLogs, cashHandIns, deliveries, orders, riders, users } from "../db/schema";
@@ -43,7 +50,13 @@ export async function cashHeld(db: Database, riderIds: string[]): Promise<Map<st
   const rows = await db
     .select({ riderId: deliveries.riderId, amount: sql<string>`coalesce(sum(${deliveries.collectedAmount}), 0)` })
     .from(deliveries)
-    .where(and(inArray(deliveries.riderId, riderIds), eq(deliveries.collectedMethod, "cash"), isNull(deliveries.cashHandInId)))
+    .where(
+      and(
+        inArray(deliveries.riderId, riderIds),
+        eq(deliveries.collectedMethod, "cash"),
+        isNull(deliveries.cashHandInId),
+      ),
+    )
     .groupBy(deliveries.riderId);
   return new Map(rows.map((row) => [row.riderId!, nairaToKobo(row.amount)]));
 }
@@ -54,7 +67,10 @@ export class AdminRidersController {
   constructor(@InjectDb() private readonly db: Database) {}
 
   @Get()
-  async list(@Staff() staff: StaffContext, @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>): Promise<AdminRidersDto> {
+  async list(
+    @Staff() staff: StaffContext,
+    @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>,
+  ): Promise<AdminRidersDto> {
     branchScope(staff, query.branch);
     const now = new Date();
     const from = lagosStartOfDay(now, query.range === "7d" ? -6 : query.range === "30d" ? -29 : 0);
@@ -65,22 +81,45 @@ export class AdminRidersController {
           .select({
             riderId: deliveries.riderId,
             n: count(),
-            avg: sql<number | null>`avg(extract(epoch from (${deliveries.deliveredAt} - ${deliveries.pickedUpAt})) / 60)`,
+            avg: sql<
+              number | null
+            >`avg(extract(epoch from (${deliveries.deliveredAt} - ${deliveries.pickedUpAt})) / 60)`,
           })
           .from(deliveries)
-          .where(and(inArray(deliveries.riderId, ids), eq(deliveries.status, "delivered"), gte(deliveries.deliveredAt, from)))
+          .where(
+            and(
+              inArray(deliveries.riderId, ids),
+              eq(deliveries.status, "delivered"),
+              gte(deliveries.deliveredAt, from),
+            ),
+          )
           .groupBy(deliveries.riderId)
       : [];
     const active = ids.length
       ? await this.db
-          .select({ riderId: deliveries.riderId, number: orders.orderNumber, status: deliveries.status, km: orders.deliveryDistanceKm, branchId: orders.branchId })
+          .select({
+            riderId: deliveries.riderId,
+            number: orders.orderNumber,
+            status: deliveries.status,
+            km: orders.deliveryDistanceKm,
+            branchId: orders.branchId,
+          })
           .from(deliveries)
           .innerJoin(orders, eq(orders.id, deliveries.orderId))
-          .where(and(inArray(deliveries.riderId, ids), inArray(orders.status, ["paid", "confirmed", "packed", "dispatched"])))
+          .where(
+            and(
+              inArray(deliveries.riderId, ids),
+              inArray(orders.status, ["paid", "confirmed", "packed", "dispatched"]),
+            ),
+          )
       : [];
     const last = ids.length
       ? await this.db
-          .selectDistinctOn([deliveries.riderId], { riderId: deliveries.riderId, number: orders.orderNumber, branchId: orders.branchId })
+          .selectDistinctOn([deliveries.riderId], {
+            riderId: deliveries.riderId,
+            number: orders.orderNumber,
+            branchId: orders.branchId,
+          })
           .from(deliveries)
           .innerJoin(orders, eq(orders.id, deliveries.orderId))
           .where(and(inArray(deliveries.riderId, ids), eq(deliveries.status, "delivered")))
@@ -92,9 +131,20 @@ export class AdminRidersController {
     const cash = await cashHeld(this.db, ids);
     const stats = new Map(done.map((row) => [row.riderId, row]));
     const rows: AdminRiderRow[] = all.map((r) => {
-      const current = active.find((row) => row.riderId === r.id && row.status !== "assigned") ?? active.find((row) => row.riderId === r.id);
+      const current =
+        active.find((row) => row.riderId === r.id && row.status !== "assigned") ??
+        active.find((row) => row.riderId === r.id);
       const out = current && (current.status === "picked_up" || current.status === "en_route");
-      const status: AdminRiderRow["status"] = r.kind === "third_party" ? (out ? "on_delivery" : "available") : !r.onDuty || !r.isAvailable ? "off_duty" : out ? "on_delivery" : "available";
+      const status: AdminRiderRow["status"] =
+        r.kind === "third_party"
+          ? out
+            ? "on_delivery"
+            : "available"
+          : !r.onDuty || !r.isAvailable
+            ? "off_duty"
+            : out
+              ? "on_delivery"
+              : "available";
       const prior = last.find((row) => row.riderId === r.id);
       const stat = stats.get(r.id);
       return {
@@ -111,7 +161,10 @@ export class AdminRidersController {
               detail: `From ${branchNames.get(current.branchId) ?? ""}${current.km ? `, ${Number(current.km)}km` : ""}`,
             }
           : prior
-            ? { title: `Last: ${prior.number}`, detail: `Back at ${branchNames.get(r.branchId ?? prior.branchId) ?? ""}` }
+            ? {
+                title: `Last: ${prior.number}`,
+                detail: `Back at ${branchNames.get(r.branchId ?? prior.branchId) ?? ""}`,
+              }
             : null,
         today: stat?.n ?? 0,
         avgMinutes: stat?.avg === null || stat?.avg === undefined ? null : Math.round(Number(stat.avg)),
@@ -160,11 +213,15 @@ export class AdminRidersController {
   async add(@Staff() staff: StaffContext, @Body(new ZodPipe(riderBody)) body: z.infer<typeof riderBody>) {
     const phone = normalisePhone(body.phone);
     if (!phone) throw new BadRequestException("Enter a valid Nigerian phone number.");
-    if (body.kind === "third_party" && !body.feePerDelivery) throw new BadRequestException("Enter the usual fee per delivery.");
+    if (body.kind === "third_party" && !body.feePerDelivery)
+      throw new BadRequestException("Enter the usual fee per delivery.");
     if (body.branchId && staff.branchIds && !staff.branchIds.includes(body.branchId)) {
       throw new BadRequestException("Choose your own branch.");
     }
-    const [taken] = await this.db.select({ id: riders.id }).from(riders).where(and(eq(riders.phone, phone), eq(riders.isActive, true)));
+    const [taken] = await this.db
+      .select({ id: riders.id })
+      .from(riders)
+      .where(and(eq(riders.phone, phone), eq(riders.isActive, true)));
     if (taken) throw new ConflictException("A rider with that number already exists.");
     const created = await this.db.transaction(async (tx) => {
       let userId: string | null = null;
@@ -198,10 +255,24 @@ export class AdminRidersController {
         })
         .onConflictDoUpdate({
           target: riders.userId,
-          set: { isActive: true, fullName: body.fullName, kind: body.kind, branchId: body.branchId, isAvailable: body.canBeOffered },
+          set: {
+            isActive: true,
+            fullName: body.fullName,
+            kind: body.kind,
+            branchId: body.branchId,
+            isAvailable: body.canBeOffered,
+          },
         })
         .returning();
-      await tx.insert(auditLogs).values({ actorUserId: staff.user.id, action: "rider_added", entityType: "rider", entityId: rider!.id, details: { name: body.fullName } });
+      await tx
+        .insert(auditLogs)
+        .values({
+          actorUserId: staff.user.id,
+          action: "rider_added",
+          entityType: "rider",
+          entityId: rider!.id,
+          details: { name: body.fullName },
+        });
       return rider!;
     });
     return { id: created.id };
@@ -226,14 +297,24 @@ export class AdminRidersController {
         ...(body.branchId !== undefined ? { branchId: body.branchId } : {}),
         ...(body.idNumber !== undefined ? { idNumber: body.idNumber } : {}),
         ...(body.canBeOffered !== undefined ? { isAvailable: body.canBeOffered } : {}),
-        ...(body.isActive !== undefined ? { isActive: body.isActive, ...(body.isActive ? {} : { onDuty: false }) } : {}),
+        ...(body.isActive !== undefined
+          ? { isActive: body.isActive, ...(body.isActive ? {} : { onDuty: false }) }
+          : {}),
         ...(body.feePerDelivery !== undefined
           ? { feePerDelivery: body.feePerDelivery ? koboToNaira(body.feePerDelivery).toFixed(2) : null }
           : {}),
       })
       .where(eq(riders.id, id));
     if (phone && rider.userId) await this.db.update(users).set({ phone }).where(eq(users.id, rider.userId));
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "rider_updated", entityType: "rider", entityId: id, details: body });
+    await this.db
+      .insert(auditLogs)
+      .values({
+        actorUserId: staff.user.id,
+        action: "rider_updated",
+        entityType: "rider",
+        entityId: id,
+        details: body,
+      });
     return { ok: true };
   }
 
@@ -253,7 +334,15 @@ export class AdminRidersController {
         .insert(cashHandIns)
         .values({ riderId: id, amount: koboToNaira(total).toFixed(2), confirmedBy: staff.user.id })
         .returning();
-      await tx.update(deliveries).set({ cashHandInId: handIn!.id }).where(inArray(deliveries.id, held.map((row) => row.id)));
+      await tx
+        .update(deliveries)
+        .set({ cashHandInId: handIn!.id })
+        .where(
+          inArray(
+            deliveries.id,
+            held.map((row) => row.id),
+          ),
+        );
       return { amount: total };
     });
   }

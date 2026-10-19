@@ -200,7 +200,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       case "cancelled": {
         const note = order.cancelNote ? ` ${order.cancelNote.replace(/\.?$/, ".")}` : "";
         const refund =
-          order.paymentMethod === "pay_on_delivery" ? "" : " Any payment taken will be refunded to you within 5 working days.";
+          order.paymentMethod === "pay_on_delivery"
+            ? ""
+            : " Any payment taken will be refunded to you within 5 working days.";
         return {
           subject: `Order ${n} was cancelled`,
           text: `Sidi and Sons: order ${n} was cancelled.${note}${refund}`,

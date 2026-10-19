@@ -27,7 +27,10 @@ import { hashPassword, sha256, verifyPassword } from "../auth/crypto";
 import { checkPassword } from "../auth/auth.service";
 import { STAFF_ROLES, Staff, StaffGuard, loadStaffContext, type StaffContext } from "./staff";
 
-const signInSchema = z.object({ email: z.string().trim().email("Enter your work email.").max(150), password: z.string().min(1).max(200) });
+const signInSchema = z.object({
+  email: z.string().trim().email("Enter your work email.").max(150),
+  password: z.string().min(1).max(200),
+});
 const acceptSchema = z.object({ token: z.string().min(20).max(200), password: z.string().min(1).max(200) });
 
 export function initials(name: string): string {
@@ -43,7 +46,10 @@ export class StaffDirectory {
     const ctx = context ?? (await loadStaffContext(this.db, user));
     let place = "Head office";
     if (!ctx.isMain && ctx.branchIds?.length) {
-      const rows = await this.db.select({ name: branches.name }).from(branches).where(inArray(branches.id, ctx.branchIds));
+      const rows = await this.db
+        .select({ name: branches.name })
+        .from(branches)
+        .where(inArray(branches.id, ctx.branchIds));
       place = rows.map((row) => row.name).join(", ") || "No branch yet";
     }
     return {
@@ -84,7 +90,10 @@ export class AdminAuthController {
     this.limiter.hit(key);
     const [user] = await this.db.select().from(users).where(eq(users.email, email));
     const ok =
-      user && user.isActive && STAFF_ROLES.includes(user.role) && (await verifyPassword(body.password, user.passwordHash));
+      user &&
+      user.isActive &&
+      STAFF_ROLES.includes(user.role) &&
+      (await verifyPassword(body.password, user.passwordHash));
     if (!ok) throw new UnauthorizedException("That email and password don't match a staff account.");
     this.limiter.reset(key);
     await this.sessions.create(user.id, response, request.headers["user-agent"], "staff");
@@ -105,8 +114,17 @@ export class AdminAuthController {
     const [invite] = await this.db
       .select()
       .from(staffInvites)
-      .where(and(eq(staffInvites.tokenHash, sha256(token)), isNull(staffInvites.acceptedAt), gt(staffInvites.expiresAt, new Date())));
-    if (!invite) throw new NotFoundException("This invite has expired or was already used. Ask the General Manager for a new one.");
+      .where(
+        and(
+          eq(staffInvites.tokenHash, sha256(token)),
+          isNull(staffInvites.acceptedAt),
+          gt(staffInvites.expiresAt, new Date()),
+        ),
+      );
+    if (!invite)
+      throw new NotFoundException(
+        "This invite has expired or was already used. Ask the General Manager for a new one.",
+      );
     return { fullName: invite.fullName, email: invite.email };
   }
 
@@ -123,9 +141,18 @@ export class AdminAuthController {
       const [invite] = await tx
         .update(staffInvites)
         .set({ acceptedAt: new Date() })
-        .where(and(eq(staffInvites.tokenHash, sha256(body.token)), isNull(staffInvites.acceptedAt), gt(staffInvites.expiresAt, new Date())))
+        .where(
+          and(
+            eq(staffInvites.tokenHash, sha256(body.token)),
+            isNull(staffInvites.acceptedAt),
+            gt(staffInvites.expiresAt, new Date()),
+          ),
+        )
         .returning();
-      if (!invite) throw new BadRequestException("This invite has expired or was already used. Ask the General Manager for a new one.");
+      if (!invite)
+        throw new BadRequestException(
+          "This invite has expired or was already used. Ask the General Manager for a new one.",
+        );
       const passwordHash = await hashPassword(body.password);
       const [existing] = await tx.select().from(users).where(eq(users.email, invite.email));
       const [saved] = existing
@@ -139,7 +166,8 @@ export class AdminAuthController {
             .values({ fullName: invite.fullName, email: invite.email, role: invite.role, passwordHash })
             .returning();
       await tx.delete(userBranchAssignments).where(eq(userBranchAssignments.userId, saved!.id));
-      if (invite.branchId) await tx.insert(userBranchAssignments).values({ userId: saved!.id, branchId: invite.branchId });
+      if (invite.branchId)
+        await tx.insert(userBranchAssignments).values({ userId: saved!.id, branchId: invite.branchId });
       return saved!;
     });
     await this.sessions.create(user.id, response, request.headers["user-agent"], "staff");
@@ -175,7 +203,10 @@ export class AdminAuthController {
         and(
           gt(staffAlerts.createdAt, readAt),
           scope
-            ? or(isNull(staffAlerts.branchId), inArray(staffAlerts.branchId, scope.length ? scope : ["00000000-0000-0000-0000-000000000000"]))
+            ? or(
+                isNull(staffAlerts.branchId),
+                inArray(staffAlerts.branchId, scope.length ? scope : ["00000000-0000-0000-0000-000000000000"]),
+              )
             : undefined,
         ),
       );

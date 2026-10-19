@@ -35,7 +35,9 @@ const kobo = z.number().int().min(0).max(100_000_000);
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const channels = z.object({ sms: z.boolean(), whatsapp: z.boolean(), email: z.boolean() });
 const settingsBody = z.object({
-  deliveryFee: z.object({ baseFee: kobo, perKm: kobo, roundTo: kobo, minFee: kobo, maxFee: kobo }).refine((f) => f.maxFee >= f.minFee, { message: "The maximum fee must be at least the minimum." }),
+  deliveryFee: z
+    .object({ baseFee: kobo, perKm: kobo, roundTo: kobo, minFee: kobo, maxFee: kobo })
+    .refine((f) => f.maxFee >= f.minFee, { message: "The maximum fee must be at least the minimum." }),
   deliveryCity: z.string().trim().min(2).max(100),
   pickupOnlyCities: z.array(z.string().trim().min(2).max(100)).max(20),
   hours: z.object({
@@ -87,14 +89,24 @@ const branchBody = z.object({
   opensAt: hhmm.optional(),
   closesAt: hhmm.optional(),
 });
-const branchPatch = branchBody.partial().extend({ online: z.boolean().optional(), managerId: z.string().uuid().nullable().optional() });
+const branchPatch = branchBody
+  .partial()
+  .extend({ online: z.boolean().optional(), managerId: z.string().uuid().nullable().optional() });
 const inviteBody = z.object({
   fullName: z.string().trim().min(2, "Enter their full name.").max(150),
-  email: z.string().trim().email("Enter their work email.").max(150).transform((e) => e.toLowerCase()),
+  email: z
+    .string()
+    .trim()
+    .email("Enter their work email.")
+    .max(150)
+    .transform((e) => e.toLowerCase()),
   role: z.enum(["super_admin", "store_admin"]),
   branchId: z.string().uuid().nullable(),
 });
-const staffPatch = z.object({ role: z.enum(["super_admin", "store_admin"]).optional(), branchId: z.string().uuid().nullable().optional() });
+const staffPatch = z.object({
+  role: z.enum(["super_admin", "store_admin"]).optional(),
+  branchId: z.string().uuid().nullable().optional(),
+});
 
 const ADMIN_URL = () => (process.env.ADMIN_URL?.trim() || "http://localhost:3001").replace(/\/$/, "");
 const ROLE_LABEL: Record<string, string> = { super_admin: "Main admin", store_admin: "Branch manager" };
@@ -114,8 +126,16 @@ export class AdminSettingsController {
   @Get()
   async get(): Promise<SettingsDto> {
     const s = await this.settings.get();
-    const branchRows = await this.db.select().from(branches).where(eq(branches.isActive, true)).orderBy(asc(branches.sortOrder), asc(branches.name));
-    const staffRows = await this.db.select().from(users).where(inArray(users.role, STAFF_ROLES)).orderBy(asc(users.createdAt));
+    const branchRows = await this.db
+      .select()
+      .from(branches)
+      .where(eq(branches.isActive, true))
+      .orderBy(asc(branches.sortOrder), asc(branches.name));
+    const staffRows = await this.db
+      .select()
+      .from(users)
+      .where(inArray(users.role, STAFF_ROLES))
+      .orderBy(asc(users.createdAt));
     const assignments = await this.db.select().from(userBranchAssignments);
     const invites = await this.db
       .select()
@@ -143,14 +163,31 @@ export class AdminSettingsController {
           delivers,
           hoursLabel: `${clockLabel(opens)} to ${clockLabel(closes)}`,
           manager: manager?.fullName ?? null,
+          managerId: manager?.id ?? null,
           online: b.isOnline,
+          edit: {
+            name: b.name,
+            address: b.address,
+            area: b.area ?? null,
+            city: b.city,
+            phone: b.phone,
+            offersDelivery: b.offersDelivery,
+            offersPickup: b.offersPickup,
+            latitude: b.latitude ? Number(b.latitude) : null,
+            longitude: b.longitude ? Number(b.longitude) : null,
+            opensAt: b.opensAt,
+            closesAt: b.closesAt,
+          },
         };
       }),
       staff: [
         ...staffRows
           .filter((u) => u.isActive)
           .map((u) => {
-            const mine = assignments.filter((a) => a.userId === u.id).map((a) => branchName(a.branchId)).filter(Boolean);
+            const mine = assignments
+              .filter((a) => a.userId === u.id)
+              .map((a) => branchName(a.branchId))
+              .filter(Boolean);
             return {
               id: u.id,
               name: u.fullName,
@@ -158,7 +195,12 @@ export class AdminSettingsController {
               email: u.email ?? "",
               role: (u.role === "super_admin" ? "super_admin" : "store_admin") as "super_admin" | "store_admin",
               roleLabel: ROLE_LABEL[u.role] ?? "Staff",
-              access: u.role === "super_admin" ? "All branches and settings" : mine.length ? `${mine.join(", ")} only` : "No branch yet",
+              access:
+                u.role === "super_admin"
+                  ? "All branches and settings"
+                  : mine.length
+                    ? `${mine.join(", ")} only`
+                    : "No branch yet",
               lastActive: u.lastActiveAt ? ago(u.lastActiveAt, now) : "Not yet",
               pending: false,
             };
@@ -170,7 +212,12 @@ export class AdminSettingsController {
           email: invite.email,
           role: invite.role === "super_admin" ? ("super_admin" as const) : ("store_admin" as const),
           roleLabel: ROLE_LABEL[invite.role] ?? "Staff",
-          access: invite.role === "super_admin" ? "All branches and settings" : invite.branchId ? `${branchName(invite.branchId)} only` : "No branch yet",
+          access:
+            invite.role === "super_admin"
+              ? "All branches and settings"
+              : invite.branchId
+                ? `${branchName(invite.branchId)} only`
+                : "No branch yet",
           lastActive: "Invited",
           pending: true,
         })),
@@ -178,7 +225,9 @@ export class AdminSettingsController {
       paymentProvider: {
         name: "[Payment provider]",
         connected: this.paystack.enabled,
-        detail: this.paystack.enabled ? "Payouts to the Sidi & Sons account, daily" : "Not connected. Set up by the developers.",
+        detail: this.paystack.enabled
+          ? "Payouts to the Sidi & Sons account, daily"
+          : "Not connected. Set up by the developers.",
       },
     };
   }
@@ -187,11 +236,23 @@ export class AdminSettingsController {
   @Put()
   @UseGuards(MainAdminGuard)
   async save(@Staff() staff: StaffContext, @Body(new ZodPipe(settingsBody)) body: z.infer<typeof settingsBody>) {
-    if (!body.payments.card && !body.payments.bankTransfer && !body.payments.mobileMoney && !body.payments.payOnDelivery) {
+    if (
+      !body.payments.card &&
+      !body.payments.bankTransfer &&
+      !body.payments.mobileMoney &&
+      !body.payments.payOnDelivery
+    ) {
       throw new BadRequestException("Keep at least one payment method on.");
     }
     const saved = await this.settings.save(withDefaults(body as StoreSettings), staff.user.id);
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "settings_saved", entityType: "settings", entityId: staff.user.id });
+    await this.db
+      .insert(auditLogs)
+      .values({
+        actorUserId: staff.user.id,
+        action: "settings_saved",
+        entityType: "settings",
+        entityId: staff.user.id,
+      });
     return saved;
   }
 
@@ -216,17 +277,32 @@ export class AdminSettingsController {
         ...(body.closesAt ? { closesAt: body.closesAt } : {}),
       })
       .returning();
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "branch_added", entityType: "branch", entityId: created!.id, details: { name: body.name } });
+    await this.db
+      .insert(auditLogs)
+      .values({
+        actorUserId: staff.user.id,
+        action: "branch_added",
+        entityType: "branch",
+        entityId: created!.id,
+        details: { name: body.name },
+      });
     return { id: created!.id };
   }
 
   @Patch("branches/:id")
   @UseGuards(MainAdminGuard)
-  async updateBranch(@Staff() staff: StaffContext, @Param("id", ParseUUIDPipe) id: string, @Body(new ZodPipe(branchPatch)) body: z.infer<typeof branchPatch>) {
+  async updateBranch(
+    @Staff() staff: StaffContext,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(branchPatch)) body: z.infer<typeof branchPatch>,
+  ) {
     const [branch] = await this.db.select().from(branches).where(eq(branches.id, id));
     if (!branch) throw new NotFoundException("Branch not found");
     if (body.online === false) {
-      const [other] = await this.db.select().from(branches).where(and(ne(branches.id, id), eq(branches.isActive, true), eq(branches.isOnline, true)));
+      const [other] = await this.db
+        .select()
+        .from(branches)
+        .where(and(ne(branches.id, id), eq(branches.isActive, true), eq(branches.isOnline, true)));
       if (!other) throw new BadRequestException("Keep at least one branch online.");
     }
     await this.db
@@ -251,7 +327,15 @@ export class AdminSettingsController {
       if (!manager || manager.role !== "store_admin") throw new BadRequestException("Choose a branch manager.");
       await this.db.insert(userBranchAssignments).values({ userId: manager.id, branchId: id }).onConflictDoNothing();
     }
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "branch_updated", entityType: "branch", entityId: id, details: body });
+    await this.db
+      .insert(auditLogs)
+      .values({
+        actorUserId: staff.user.id,
+        action: "branch_updated",
+        entityType: "branch",
+        entityId: id,
+        details: body,
+      });
     return { ok: true };
   }
 
@@ -284,14 +368,27 @@ export class AdminSettingsController {
         text: `Hello ${body.fullName.split(" ")[0]},\n\n${staff.user.fullName} has invited you to the Sidi & Sons store admin as ${ROLE_LABEL[body.role]?.toLowerCase()}.\n\nSet your password here (the link works for 7 days):\n${link}\n`,
       })
       .catch((error: unknown) => this.logger.error(`Invite email to ${body.email} failed: ${String(error)}`));
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "staff_invited", entityType: "user", entityId: staff.user.id, details: { email: body.email, role: body.role } });
+    await this.db
+      .insert(auditLogs)
+      .values({
+        actorUserId: staff.user.id,
+        action: "staff_invited",
+        entityType: "user",
+        entityId: staff.user.id,
+        details: { email: body.email, role: body.role },
+      });
     return { ok: true };
   }
 
   @Patch("staff/:id")
   @UseGuards(MainAdminGuard)
-  async updateStaff(@Staff() staff: StaffContext, @Param("id", ParseUUIDPipe) id: string, @Body(new ZodPipe(staffPatch)) body: z.infer<typeof staffPatch>) {
-    if (id === staff.user.id && body.role && body.role !== "super_admin") throw new BadRequestException("You can't remove your own main admin access.");
+  async updateStaff(
+    @Staff() staff: StaffContext,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(staffPatch)) body: z.infer<typeof staffPatch>,
+  ) {
+    if (id === staff.user.id && body.role && body.role !== "super_admin")
+      throw new BadRequestException("You can't remove your own main admin access.");
     const [user] = await this.db.select().from(users).where(eq(users.id, id));
     if (!user || !STAFF_ROLES.includes(user.role)) throw new NotFoundException("Staff member not found");
     if (body.role) await this.db.update(users).set({ role: body.role }).where(eq(users.id, id));
@@ -299,7 +396,9 @@ export class AdminSettingsController {
       await this.db.delete(userBranchAssignments).where(eq(userBranchAssignments.userId, id));
       if (body.branchId) await this.db.insert(userBranchAssignments).values({ userId: id, branchId: body.branchId });
     }
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "staff_updated", entityType: "user", entityId: id, details: body });
+    await this.db
+      .insert(auditLogs)
+      .values({ actorUserId: staff.user.id, action: "staff_updated", entityType: "user", entityId: id, details: body });
     return { ok: true };
   }
 
@@ -317,7 +416,9 @@ export class AdminSettingsController {
       await tx.update(users).set({ role: "customer", passwordHash: null }).where(eq(users.id, id));
       await tx.delete(userBranchAssignments).where(eq(userBranchAssignments.userId, id));
       await tx.delete(sessions).where(and(eq(sessions.userId, id), eq(sessions.kind, "staff")));
-      await tx.insert(auditLogs).values({ actorUserId: staff.user.id, action: "staff_removed", entityType: "user", entityId: id });
+      await tx
+        .insert(auditLogs)
+        .values({ actorUserId: staff.user.id, action: "staff_removed", entityType: "user", entityId: id });
     });
     return { ok: true };
   }
@@ -329,6 +430,11 @@ export class AdminSettingsController {
     const [invite] = await this.db.select().from(staffInvites).where(eq(staffInvites.id, id));
     if (!invite) throw new NotFoundException("Invite not found");
     await this.db.delete(staffInvites).where(eq(staffInvites.id, id));
-    return this.invite(staff, { fullName: invite.fullName, email: invite.email, role: invite.role === "super_admin" ? "super_admin" : "store_admin", branchId: invite.branchId });
+    return this.invite(staff, {
+      fullName: invite.fullName,
+      email: invite.email,
+      role: invite.role === "super_admin" ? "super_admin" : "store_admin",
+      branchId: invite.branchId,
+    });
   }
 }

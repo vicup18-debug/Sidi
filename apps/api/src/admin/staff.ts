@@ -99,7 +99,10 @@ export function assertBranch(staff: StaffContext, branchId: string): void {
 }
 
 export async function branchExists(db: DbOrTx, id: string): Promise<boolean> {
-  const [row] = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.id, id)));
+  const [row] = await db
+    .select({ id: branches.id })
+    .from(branches)
+    .where(and(eq(branches.id, id)));
   return Boolean(row);
 }
 

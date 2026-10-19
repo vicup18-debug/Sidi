@@ -181,14 +181,26 @@ export class CheckoutService {
         .sort((a, b) => (a.km ?? Infinity) - (b.km ?? Infinity));
       // The nearest branch that has everything in stock; the nearest one if none does.
       const stock = await db
-        .select({ branchId: inventory.branchId, variantId: inventory.productVariantId, quantity: inventory.quantityAvailable })
+        .select({
+          branchId: inventory.branchId,
+          variantId: inventory.productVariantId,
+          quantity: inventory.quantityAvailable,
+        })
         .from(inventory)
-        .where(inArray(inventory.productVariantId, input.lines.map((line) => line.variantId)));
+        .where(
+          inArray(
+            inventory.productVariantId,
+            input.lines.map((line) => line.variantId),
+          ),
+        );
       const hasAll = (branchId: string) =>
         input.lines.every(
-          (line) => (stock.find((row) => row.branchId === branchId && row.variantId === line.variantId)?.quantity ?? 0) >= line.quantity,
+          (line) =>
+            (stock.find((row) => row.branchId === branchId && row.variantId === line.variantId)?.quantity ?? 0) >=
+            line.quantity,
         );
-      const chosen = ranked.find((row) => hasAll(row.branch.id) && (row.km === null || isDeliverable(row.km))) ?? ranked[0];
+      const chosen =
+        ranked.find((row) => hasAll(row.branch.id) && (row.km === null || isDeliverable(row.km))) ?? ranked[0];
       branch = chosen?.branch;
       km = chosen?.km ?? null;
       if (!branch) throw new UnprocessableEntityException("Delivery isn't available right now. Choose pickup.");
@@ -441,12 +453,12 @@ export class CheckoutService {
       order.paymentMethod === "pay_on_delivery"
         ? { paymentUrl: null, paymentReference: null }
         : await this.payments.start({
-      id: order.id,
-      orderNumber: order.orderNumber,
-      total,
-      paymentMethod: order.paymentMethod,
-      customerEmail: input.customer.email ?? user.email,
-      customerPhone: phone,
+            id: order.id,
+            orderNumber: order.orderNumber,
+            total,
+            paymentMethod: order.paymentMethod,
+            customerEmail: input.customer.email ?? user.email,
+            customerPhone: phone,
           });
     return {
       id: order.id,

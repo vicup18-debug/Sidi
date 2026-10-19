@@ -67,7 +67,10 @@ export async function adminApi<T>(path: string, init: RequestInit = {}): Promise
   return body as T;
 }
 
-const post = (body?: unknown): RequestInit => ({ method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+const post = (body?: unknown): RequestInit => ({
+  method: "POST",
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
 const patch = (body: unknown): RequestInit => ({ method: "PATCH", body: JSON.stringify(body) });
 
 /** "?a=1&b=2", skipping empty values. */
@@ -86,15 +89,18 @@ export const downloadUrl = (path: string) => `${API_URL}${path}`;
 
 export const api = {
   // Sign in
-  signIn: (email: string, password: string) => adminApi<{ staff: StaffDto }>("/admin/auth/sign-in", post({ email, password })),
+  signIn: (email: string, password: string) =>
+    adminApi<{ staff: StaffDto }>("/admin/auth/sign-in", post({ email, password })),
   signOut: () => adminApi<{ ok: true }>("/admin/auth/sign-out", post()),
-  invite: (token: string) => adminApi<{ fullName: string; email: string }>(`/admin/invites/${encodeURIComponent(token)}`),
+  invite: (token: string) =>
+    adminApi<{ fullName: string; email: string }>(`/admin/invites/${encodeURIComponent(token)}`),
   acceptInvite: (token: string, password: string) =>
     adminApi<{ staff: StaffDto }>("/admin/invites/accept", post({ token, password })),
   me: () => adminApi<AdminSessionDto>("/admin/me"),
 
   // Dashboard and search
-  dashboard: (range: string, branch: string | null) => adminApi<DashboardDto>(`/admin/dashboard${qs({ range, branch })}`),
+  dashboard: (range: string, branch: string | null) =>
+    adminApi<DashboardDto>(`/admin/dashboard${qs({ range, branch })}`),
   search: (q: string) => adminApi<AdminSearchDto>(`/admin/search${qs({ q })}`),
 
   // Orders
@@ -125,6 +131,15 @@ export const api = {
   product: (id: string) => adminApi<AdminProductDetailDto>(`/admin/products/${id}`),
   updateProduct: (id: string, input: ProductUpdateInput) =>
     adminApi<AdminProductDetailDto>(`/admin/products/${id}`, patch(input)),
+  createProduct: (input: {
+    sku: string;
+    name: string;
+    categoryId: string;
+    price: number;
+    salePrice: number | null;
+    variantName?: string;
+    soldByWeight: boolean;
+  }) => adminApi<{ id: string }>("/admin/products", post(input)),
   archiveProduct: (id: string) => adminApi<{ ok: true }>(`/admin/products/${id}`, { method: "DELETE" }),
   uploadPhoto: (id: string, file: File) => {
     const form = new FormData();

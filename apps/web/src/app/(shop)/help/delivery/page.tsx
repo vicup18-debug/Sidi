@@ -21,8 +21,8 @@ export default async function DeliveryHelpPage() {
             {DELIVERY_ETA_MINUTES.max} minutes after your order is packed.
           </li>
           <li>
-            The fee depends on distance: {formatNaira(fee.baseFee)} plus {formatNaira(fee.perKm)} per km, rounded to
-            the nearest {formatNaira(fee.roundTo)}. It is at least {formatNaira(fee.minFee)} and never more than{" "}
+            The fee depends on distance: {formatNaira(fee.baseFee)} plus {formatNaira(fee.perKm)} per km, rounded to the
+            nearest {formatNaira(fee.roundTo)}. It is at least {formatNaira(fee.minFee)} and never more than{" "}
             {formatNaira(fee.maxFee)}. You see the exact fee at checkout before you pay.
           </li>
           <li>We deliver within {city} for now. Elsewhere, order online and pick up from a branch.</li>

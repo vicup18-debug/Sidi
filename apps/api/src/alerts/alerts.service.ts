@@ -113,7 +113,9 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
         branchId,
         productVariantId: row.stock.productVariantId,
         title: out ? `${row.name} is out of stock` : `${row.name} is running low`,
-        detail: out ? `${row.branch} · hidden from shoppers there` : `${row.branch} · ${row.stock.quantityAvailable} left`,
+        detail: out
+          ? `${row.branch} · hidden from shoppers there`
+          : `${row.branch} · ${row.stock.quantityAvailable} left`,
       });
       if (out && settings.alerts.outOfStockSms) {
         for (const phone of await this.managerPhones(tx, branchId)) {

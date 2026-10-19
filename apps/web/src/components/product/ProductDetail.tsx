@@ -289,7 +289,8 @@ function DeliveryPanel({ variantId, returnWindowHours }: { variantId: string; re
         </span>
         <div>
           <p className={styles.deliveryTitle}>
-            Delivery: {fee !== null ? formatNaira(fee) : minFee !== null ? `from ${formatNaira(minFee)}` : "by distance"}
+            Delivery:{" "}
+            {fee !== null ? formatNaira(fee) : minFee !== null ? `from ${formatNaira(minFee)}` : "by distance"}
           </p>
           <p className={styles.deliveryText}>
             Arrives in about {DELIVERY_ETA_MINUTES.min} to {DELIVERY_ETA_MINUTES.max} minutes after your order is

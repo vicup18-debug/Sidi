@@ -54,7 +54,11 @@ function Dashboard({ data }: { data: DashboardDto }) {
       </div>
 
       <div className={styles.row}>
-        <Card title={data.salesTitle} aside={<span className={styles.total}>{data.salesTotalLabel}</span>} className={styles.grow}>
+        <Card
+          title={data.salesTitle}
+          aside={<span className={styles.total}>{data.salesTotalLabel}</span>}
+          className={styles.grow}
+        >
           <div className={styles.bars} role="img" aria-label={`${data.salesTitle}: ${data.salesTotalLabel}`}>
             {data.sales.map((day) => (
               <div key={day.label} className={cx(styles.barCol, day.current && styles.barCurrent)}>

@@ -238,3 +238,65 @@ button.page:hover {
   text-transform: uppercase;
   color: var(--color-text-tertiary);
 }
+.segments {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+.segment {
+  flex: 1;
+  height: 36px;
+  border: 0;
+  border-radius: var(--space-2);
+  background: none;
+  font: 500 14px/20px var(--font-body);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.segmentOn {
+  background: var(--color-bg-surface);
+  font-weight: 600;
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-small);
+}
+.toggleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  cursor: pointer;
+}
+.toggleBoxed {
+  padding: 14px var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+}
+.toggleText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.toggleText strong {
+  font: 600 14px/20px var(--font-body);
+}
+.toggleText span {
+  font: 400 12px/16px var(--font-body);
+  color: var(--color-text-tertiary);
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--color-bg-brand-subtle);
+  font: 500 12px/16px var(--font-body);
+  color: var(--color-text-brand);
+}
+.surface_warning {
+  background: var(--color-bg-warning-subtle);
+}
+.surface_error {
+  background: var(--color-bg-error-subtle);
+}

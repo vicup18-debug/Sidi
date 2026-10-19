@@ -289,16 +289,47 @@ function GlobalSearch() {
           {empty && <p className={styles.menuNote}>Nothing matches &ldquo;{q.trim()}&rdquo;.</p>}
           {(
             [
-              ["Orders", results.orders.map((o) => ({ key: o.id, title: o.orderNumber, detail: o.detail, href: `/orders/${o.id}` }))],
-              ["Products", results.products.map((p) => ({ key: p.id, title: p.name, detail: p.detail, href: `/products/${p.id}` }))],
-              ["Customers", results.customers.map((c) => ({ key: c.id, title: c.name, detail: c.detail, href: `/customers/${c.id}` }))],
+              [
+                "Orders",
+                results.orders.map((o) => ({
+                  key: o.id,
+                  title: o.orderNumber,
+                  detail: o.detail,
+                  href: `/orders/${o.id}`,
+                })),
+              ],
+              [
+                "Products",
+                results.products.map((p) => ({
+                  key: p.id,
+                  title: p.name,
+                  detail: p.detail,
+                  href: `/products/${p.id}`,
+                })),
+              ],
+              [
+                "Customers",
+                results.customers.map((c) => ({
+                  key: c.id,
+                  title: c.name,
+                  detail: c.detail,
+                  href: `/customers/${c.id}`,
+                })),
+              ],
             ] as const
           ).map(([heading, rows]) =>
             rows.length ? (
               <div key={heading}>
                 <p className={styles.searchHeading}>{heading}</p>
                 {rows.map((row) => (
-                  <button key={row.key} type="button" role="option" aria-selected={false} className={styles.searchRow} onClick={() => go(row.href)}>
+                  <button
+                    key={row.key}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    className={styles.searchRow}
+                    onClick={() => go(row.href)}
+                  >
                     <strong>{row.title}</strong>
                     <span>{row.detail}</span>
                   </button>

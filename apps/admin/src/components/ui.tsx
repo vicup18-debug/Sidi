@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle } from "lucide-react";
 import type { StatusTone } from "@sidi/shared";
-import { Badge, Chip, Dialog, cx, type BadgeTone } from "@sidi/ui";
+import { Badge, Chip, Dialog, Toggle, cx, type BadgeTone } from "@sidi/ui";
 import styles from "./ui.module.css";
 
 /** Page title, subtitle ("Sunday, 5 October · All branches") and actions on the right. */
@@ -28,21 +28,27 @@ export function PageHeader({
           {crumbs.map((crumb, index) => (
             <span key={crumb.label}>
               {index > 0 && <span aria-hidden> / </span>}
-              {crumb.href ? <Link href={crumb.href}>{crumb.label}</Link> : <span aria-current="page">{crumb.label}</span>}
+              {crumb.href ? (
+                <Link href={crumb.href}>{crumb.label}</Link>
+              ) : (
+                <span aria-current="page">{crumb.label}</span>
+              )}
             </span>
           ))}
         </nav>
       )}
-      <div className={styles.header}>
-        <div className={styles.title}>
-          <div className={styles.titleRow}>
-            <h1>{title}</h1>
-            {badge}
+      {(title || actions) && (
+        <div className={styles.header}>
+          <div className={styles.title}>
+            <div className={styles.titleRow}>
+              <h1>{title}</h1>
+              {badge}
+            </div>
+            {subtitle && <p>{subtitle}</p>}
           </div>
-          {subtitle && <p>{subtitle}</p>}
+          {actions && <div className={cx(styles.actions, "no-print")}>{actions}</div>}
         </div>
-        {actions && <div className={cx(styles.actions, "no-print")}>{actions}</div>}
-      </div>
+      )}
     </>
   );
 }
@@ -84,6 +90,7 @@ export function Stat({
   note,
   tone = "default",
   active = false,
+  surface,
   onClick,
 }: {
   label: string;
@@ -91,13 +98,20 @@ export function Stat({
   note?: ReactNode;
   tone?: "default" | "brand" | "warning" | "success" | "error";
   active?: boolean;
+  /** Tinted card: "Low stock" (warning), "Out of stock" (error). */
+  surface?: "warning" | "error";
   onClick?: () => void;
 }) {
   const Tag = onClick ? "button" : "div";
   return (
     <Tag
       type={onClick ? "button" : undefined}
-      className={cx(styles.stat, active && styles.statActive, onClick && styles.statButton)}
+      className={cx(
+        styles.stat,
+        active && styles.statActive,
+        onClick && styles.statButton,
+        surface && styles[`surface_${surface}`],
+      )}
       onClick={onClick}
       aria-pressed={onClick ? active : undefined}
     >
@@ -281,4 +295,73 @@ export function Modal({
 /** Overline heading inside cards ("REFUND", "KEY FEATURES"). */
 export function Overline({ children }: { children: ReactNode }) {
   return <p className={styles.overline}>{children}</p>;
+}
+
+/** Two-way switch ("In-house | Third-party"). */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
+    <div className={styles.segments} role="tablist" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="tab"
+          aria-selected={value === option.value}
+          className={cx(styles.segment, value === option.value && styles.segmentOn)}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A setting with a switch on the right ("Can be offered orders now"). */
+export function ToggleRow({
+  title,
+  detail,
+  checked,
+  onChange,
+  boxed = true,
+  disabled,
+}: {
+  title: string;
+  detail?: ReactNode;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  boxed?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={cx(styles.toggleRow, boxed && styles.toggleBoxed)}>
+      <span className={styles.toggleText}>
+        <strong>{title}</strong>
+        {detail && <span>{detail}</span>}
+      </span>
+      <Toggle checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+    </label>
+  );
+}
+
+export function Avatar({ name, size = 36 }: { name: string; size?: number }) {
+  const parts = name.trim().split(/\s+/);
+  const initials = (
+    (parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "")
+  ).toUpperCase();
+  return (
+    <span className={styles.avatar} style={{ width: size, height: size, borderRadius: size / 2 }} aria-hidden>
+      {initials}
+    </span>
+  );
 }

@@ -44,7 +44,8 @@ function useChime() {
     // Browsers only allow sound after the page has been used once.
     const unlock = () => {
       if (!context.current) {
-        const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        const Ctor =
+          window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (Ctor) context.current = new Ctor();
       }
       void context.current?.resume();

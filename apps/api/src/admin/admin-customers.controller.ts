@@ -44,7 +44,14 @@ export class AdminCustomersController {
     const people = await this.db
       .select()
       .from(users)
-      .where(and(eq(users.role, "customer"), q ? or(ilike(users.fullName, `%${q}%`), ilike(users.phone, `%${q}%`), ilike(users.email, `%${q}%`)) : undefined))
+      .where(
+        and(
+          eq(users.role, "customer"),
+          q
+            ? or(ilike(users.fullName, `%${q}%`), ilike(users.phone, `%${q}%`), ilike(users.email, `%${q}%`))
+            : undefined,
+        ),
+      )
       .orderBy(desc(users.createdAt));
     if (!people.length) return [];
     const ids = people.map((p) => p.id);
@@ -59,7 +66,12 @@ export class AdminCustomersController {
       .where(and(inArray(orders.userId, ids), inArray(orders.status, [...SOLD])))
       .groupBy(orders.userId);
     const lasts = await this.db
-      .selectDistinctOn([orders.userId], { userId: orders.userId, at: orders.createdAt, number: orders.orderNumber, status: orders.status })
+      .selectDistinctOn([orders.userId], {
+        userId: orders.userId,
+        at: orders.createdAt,
+        number: orders.orderNumber,
+        status: orders.status,
+      })
       .from(orders)
       .where(and(inArray(orders.userId, ids), notInArray(orders.status, ["pending_payment"])))
       .orderBy(orders.userId, desc(orders.createdAt));
@@ -68,7 +80,10 @@ export class AdminCustomersController {
       .from(addresses)
       .where(and(inArray(addresses.userId, ids), isNull(addresses.archivedAt)))
       .orderBy(desc(addresses.isDefault));
-    const branchRows = await this.db.select().from(branches).where(and(eq(branches.isActive, true), eq(branches.offersDelivery, true)));
+    const branchRows = await this.db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.isActive, true), eq(branches.offersDelivery, true)));
     return people.map((user) => {
       const t = totals.find((row) => row.userId === user.id);
       const l = lasts.find((row) => row.userId === user.id);
@@ -98,7 +113,10 @@ export class AdminCustomersController {
   }
 
   @Get()
-  async list(@Staff() staff: StaffContext, @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>): Promise<CustomersDto> {
+  async list(
+    @Staff() staff: StaffContext,
+    @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>,
+  ): Promise<CustomersDto> {
     const scope = branchScope(staff, query.branch);
     const now = new Date();
     const monthStart = (() => {
@@ -115,7 +133,15 @@ export class AdminCustomersController {
       ? await this.db
           .select({ userId: orders.userId, at: orders.createdAt })
           .from(orders)
-          .where(and(inArray(orders.userId, repeat.map((s) => s.user.id)), inArray(orders.status, [...SOLD])))
+          .where(
+            and(
+              inArray(
+                orders.userId,
+                repeat.map((s) => s.user.id),
+              ),
+              inArray(orders.status, [...SOLD]),
+            ),
+          )
           .orderBy(asc(orders.createdAt))
       : [];
     const quick = repeat.filter((s) => {
@@ -125,7 +151,13 @@ export class AdminCustomersController {
     const spent = buyers.reduce((sum, s) => sum + s.spent, 0);
     const orderCount = buyers.reduce((sum, s) => sum + s.orders, 0);
     const filtered = all.filter((s) =>
-      query.tab === "new" ? s.user.createdAt >= monthStart : query.tab === "repeat" ? s.orders > 1 : query.tab === "lapsed" ? s.orders > 0 && (s.last?.at ?? new Date(0)) < sixty : true,
+      query.tab === "new"
+        ? s.user.createdAt >= monthStart
+        : query.tab === "repeat"
+          ? s.orders > 1
+          : query.tab === "lapsed"
+            ? s.orders > 0 && (s.last?.at ?? new Date(0)) < sixty
+            : true,
     );
     const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     const page = Math.min(query.page, pageCount);
@@ -136,32 +168,52 @@ export class AdminCustomersController {
         repeatRate: buyers.length ? `${Math.round((quick / buyers.length) * 100)}%` : "0%",
         averageOrder: orderCount ? Math.round(spent / orderCount / 100) * 100 : 0,
       },
-      rows: filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((s): CustomerRow => ({
-        id: s.user.id,
-        name: s.user.fullName,
-        initials: initials(s.user.fullName),
-        since: `Customer since ${monthYear(s.first && s.first < s.user.createdAt ? s.first : s.user.createdAt, true)}`,
-        phone: s.user.phone ? s.user.phone.replace(/^\+234(\d{3})(\d{3})(\d{4})$/, "0$1 $2 $3") : null,
-        email: s.user.email,
-        orders: s.orders,
-        totalSpent: s.spent,
-        lastOrder: s.last
-          ? { label: `${dayLabel(s.last.at, now)}${s.last.status === "cancelled" ? ", cancelled" : ""}`, orderNumber: s.last.number }
-          : null,
-        nearestBranch: s.nearest,
-      })),
+      rows: filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(
+        (s): CustomerRow => ({
+          id: s.user.id,
+          name: s.user.fullName,
+          initials: initials(s.user.fullName),
+          since: `Customer since ${monthYear(s.first && s.first < s.user.createdAt ? s.first : s.user.createdAt, true)}`,
+          phone: s.user.phone ? s.user.phone.replace(/^\+234(\d{3})(\d{3})(\d{4})$/, "0$1 $2 $3") : null,
+          email: s.user.email,
+          orders: s.orders,
+          totalSpent: s.spent,
+          lastOrder: s.last
+            ? {
+                label: `${dayLabel(s.last.at, now)}${s.last.status === "cancelled" ? ", cancelled" : ""}`,
+                orderNumber: s.last.number,
+              }
+            : null,
+          nearestBranch: s.nearest,
+        }),
+      ),
       page,
       pageCount,
     };
   }
 
   @Get("export")
-  async export(@Staff() staff: StaffContext, @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>, @Res() response: Response) {
-    const rows = [["Name", "Phone", "Email", "Orders", "Total spent", "Last order", "Nearest branch", "Customer since"]];
+  async export(
+    @Staff() staff: StaffContext,
+    @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>,
+    @Res() response: Response,
+  ) {
+    const rows = [
+      ["Name", "Phone", "Email", "Orders", "Total spent", "Last order", "Nearest branch", "Customer since"],
+    ];
     for (let page = 1; ; page += 1) {
       const result = await this.list(staff, { ...query, page });
       for (const r of result.rows) {
-        rows.push([r.name, r.phone ?? "", r.email ?? "", String(r.orders), (r.totalSpent / 100).toFixed(2), r.lastOrder?.orderNumber ?? "", r.nearestBranch ?? "", r.since.replace("Customer since ", "")]);
+        rows.push([
+          r.name,
+          r.phone ?? "",
+          r.email ?? "",
+          String(r.orders),
+          (r.totalSpent / 100).toFixed(2),
+          r.lastOrder?.orderNumber ?? "",
+          r.nearestBranch ?? "",
+          r.since.replace("Customer since ", ""),
+        ]);
       }
       if (page >= result.pageCount) break;
     }
@@ -190,7 +242,11 @@ export class AdminCustomersController {
       .groupBy(products.id, products.name)
       .orderBy(sql`count(distinct ${orders.id}) desc`, asc(products.name))
       .limit(3);
-    const places = await this.db.select().from(addresses).where(and(eq(addresses.userId, id), isNull(addresses.archivedAt))).orderBy(desc(addresses.isDefault), asc(addresses.createdAt));
+    const places = await this.db
+      .select()
+      .from(addresses)
+      .where(and(eq(addresses.userId, id), isNull(addresses.archivedAt)))
+      .orderBy(desc(addresses.isDefault), asc(addresses.createdAt));
     const channels = [user.notifySms ? "SMS" : null, user.notifyWhatsapp ? "WhatsApp" : null].filter(Boolean);
     return {
       id: user.id,

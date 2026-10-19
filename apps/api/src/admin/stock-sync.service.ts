@@ -1,4 +1,10 @@
-import { Injectable, Logger, ServiceUnavailableException, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from "@nestjs/common";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { koboToNaira } from "@sidi/shared";
@@ -61,12 +67,16 @@ export class StockSyncService implements OnModuleInit, OnModuleDestroy {
       signal: AbortSignal.timeout(60_000),
     }).catch(() => null);
     if (!response?.ok) {
-      await this.db.insert(stockSyncRuns).values({ source: "feed", error: `Feed answered ${response?.status ?? "nothing"}`, triggeredBy: actorId });
+      await this.db
+        .insert(stockSyncRuns)
+        .values({ source: "feed", error: `Feed answered ${response?.status ?? "nothing"}`, triggeredBy: actorId });
       throw new ServiceUnavailableException("We couldn't reach the stock system. Try again in a few minutes.");
     }
     const parsed = feedSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) {
-      await this.db.insert(stockSyncRuns).values({ source: "feed", error: "The feed wasn't in the expected format", triggeredBy: actorId });
+      await this.db
+        .insert(stockSyncRuns)
+        .values({ source: "feed", error: "The feed wasn't in the expected format", triggeredBy: actorId });
       throw new ServiceUnavailableException("The stock system sent something we couldn't read.");
     }
     return this.apply(parsed.data, "feed", actorId);

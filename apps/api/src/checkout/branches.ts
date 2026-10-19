@@ -1,4 +1,11 @@
-import { PICKUP_READY_MINUTES, roadKm, type LatLng, type PickupBranchDto, type StoreSettings, type Weekday } from "@sidi/shared";
+import {
+  PICKUP_READY_MINUTES,
+  roadKm,
+  type LatLng,
+  type PickupBranchDto,
+  type StoreSettings,
+  type Weekday,
+} from "@sidi/shared";
 import type { branches } from "../db/schema";
 
 type Branch = typeof branches.$inferSelect;
@@ -36,7 +43,8 @@ export function nextOpening(
   const ready = toMinutes(hours.opensAt) + PICKUP_READY_MINUTES;
   const readyAt = clockLabel(`${Math.floor(ready / 60)}:${ready % 60}`);
   const openOn = (day: Weekday) => !hours.days || hours.days.includes(day);
-  if (openOn(lagosDay(now)) && minutes < toMinutes(hours.opensAt)) return { opensAt, when: "today", day: "today", readyAt };
+  if (openOn(lagosDay(now)) && minutes < toMinutes(hours.opensAt))
+    return { opensAt, when: "today", day: "today", readyAt };
   for (let ahead = 1; ahead <= 7; ahead += 1) {
     const at = new Date(now.getTime() + ahead * 86_400_000);
     const day = lagosDay(at);

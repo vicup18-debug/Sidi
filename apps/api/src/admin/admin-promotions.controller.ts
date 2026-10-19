@@ -1,8 +1,27 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UseGuards } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { describePromotion, formatNaira, koboToNaira, nairaToKobo, type PromotionRow, type PromotionsDto } from "@sidi/shared";
+import {
+  describePromotion,
+  formatNaira,
+  koboToNaira,
+  nairaToKobo,
+  type PromotionRow,
+  type PromotionsDto,
+} from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database } from "../db/client";
 import { auditLogs, branches, categories, orders, promotions } from "../db/schema";
@@ -48,7 +67,11 @@ const promotionBody = z
       ctx.addIssue({ code: "custom", path: ["expiresAt"], message: "The end must be after the start." });
     }
   });
-const patchBody = z.object({ isActive: z.boolean().optional(), showOnHome: z.boolean().optional(), expiresAt: z.string().datetime().nullable().optional() });
+const patchBody = z.object({
+  isActive: z.boolean().optional(),
+  showOnHome: z.boolean().optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+});
 
 type Promotion = typeof promotions.$inferSelect;
 
@@ -84,7 +107,10 @@ export class AdminPromotionsController {
     const now = new Date();
     const rows = await this.db.select().from(promotions).orderBy(asc(promotions.startsAt), asc(promotions.code));
     const cats = await this.db.select({ id: categories.id, name: categories.name }).from(categories);
-    const branchRows = await this.db.select({ id: branches.id, name: branches.name, city: branches.city }).from(branches).where(eq(branches.isActive, true));
+    const branchRows = await this.db
+      .select({ id: branches.id, name: branches.name, city: branches.city })
+      .from(branches)
+      .where(eq(branches.isActive, true));
     const monthStart = (() => {
       const p = lagosParts(now);
       return new Date(Date.UTC(p.year, p.month, 1) - 60 * 60_000);
@@ -92,12 +118,22 @@ export class AdminPromotionsController {
     const monthUse = await this.db
       .select({ n: sql<number>`count(*)::int`, discount: sql<string>`coalesce(sum(${orders.discountAmount}), 0)` })
       .from(orders)
-      .where(and(isNotNull(orders.promotionId), gte(orders.createdAt, monthStart), notInArray(orders.status, ["pending_payment", "cancelled", "failed"])));
+      .where(
+        and(
+          isNotNull(orders.promotionId),
+          gte(orders.createdAt, monthStart),
+          notInArray(orders.status, ["pending_payment", "cancelled", "failed"]),
+        ),
+      );
     const mapped = rows.map((p): PromotionRow => {
       const value = nairaToKobo(p.discountValue);
       const status = promotionStatus(p, now);
       const discountLabel =
-        p.discountType === "free_delivery" ? "Free delivery" : p.discountType === "percentage" ? `${Number(p.discountValue)}% off` : `${formatNaira(value)} off`;
+        p.discountType === "free_delivery"
+          ? "Free delivery"
+          : p.discountType === "percentage"
+            ? `${Number(p.discountValue)}% off`
+            : `${formatNaira(value)} off`;
       const discountDetail =
         p.discountType === "free_delivery" || p.appliesTo === "delivery_fee"
           ? "Delivery fee"
@@ -148,7 +184,11 @@ export class AdminPromotionsController {
         scheduled: mapped.filter((r) => r.status === "scheduled").length,
         expired: mapped.filter((r) => r.status === "expired").length,
       },
-      rows: mapped.sort((a, b) => ["active", "scheduled", "paused", "expired"].indexOf(a.status) - ["active", "scheduled", "paused", "expired"].indexOf(b.status)),
+      rows: mapped.sort(
+        (a, b) =>
+          ["active", "scheduled", "paused", "expired"].indexOf(a.status) -
+          ["active", "scheduled", "paused", "expired"].indexOf(b.status),
+      ),
     };
   }
 
@@ -156,7 +196,10 @@ export class AdminPromotionsController {
   @Get("generate-code")
   async generate() {
     for (;;) {
-      const code = `SIDI${randomBytes(3).toString("hex").toUpperCase().replace(/[0O1I]/g, "7")}`;
+      const code = `SIDI${randomBytes(3)
+        .toString("hex")
+        .toUpperCase()
+        .replace(/[0O1I]/g, "7")}`;
       const [taken] = await this.db.select({ id: promotions.id }).from(promotions).where(eq(promotions.code, code));
       if (!taken) return { code };
     }
@@ -168,7 +211,10 @@ export class AdminPromotionsController {
     const [taken] = await this.db.select({ id: promotions.id }).from(promotions).where(eq(promotions.code, body.code));
     if (taken) throw new ConflictException("That code is already used. Choose another.");
     if (body.branchIds?.length) {
-      const found = await this.db.select({ id: branches.id }).from(branches).where(inArray(branches.id, body.branchIds));
+      const found = await this.db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(inArray(branches.id, body.branchIds));
       if (found.length !== body.branchIds.length) throw new BadRequestException("Choose branches from the list.");
     }
     const [created] = await this.db
@@ -177,7 +223,12 @@ export class AdminPromotionsController {
         code: body.code,
         description: describePromotion(body),
         discountType: body.discountType,
-        discountValue: body.discountType === "percentage" ? body.discountValue.toFixed(2) : body.discountType === "free_delivery" ? "0" : koboToNaira(body.discountValue).toFixed(2),
+        discountValue:
+          body.discountType === "percentage"
+            ? body.discountValue.toFixed(2)
+            : body.discountType === "free_delivery"
+              ? "0"
+              : koboToNaira(body.discountValue).toFixed(2),
         minOrderValue: koboToNaira(body.minOrderValue).toFixed(2),
         appliesTo: body.discountType === "free_delivery" ? "delivery_fee" : body.appliesTo,
         categoryIds: body.appliesTo === "categories" ? body.categoryIds : null,
@@ -191,13 +242,25 @@ export class AdminPromotionsController {
         createdBy: staff.user.id,
       })
       .returning();
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "promotion_created", entityType: "promotion", entityId: created!.id, details: { code: body.code } });
+    await this.db
+      .insert(auditLogs)
+      .values({
+        actorUserId: staff.user.id,
+        action: "promotion_created",
+        entityType: "promotion",
+        entityId: created!.id,
+        details: { code: body.code },
+      });
     return { id: created!.id };
   }
 
   @Patch(":id")
   @UseGuards(MainAdminGuard)
-  async update(@Staff() staff: StaffContext, @Param("id", ParseUUIDPipe) id: string, @Body(new ZodPipe(patchBody)) body: z.infer<typeof patchBody>) {
+  async update(
+    @Staff() staff: StaffContext,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(patchBody)) body: z.infer<typeof patchBody>,
+  ) {
     const [p] = await this.db.select().from(promotions).where(eq(promotions.id, id));
     if (!p) throw new NotFoundException("Promotion not found");
     await this.db
@@ -208,11 +271,18 @@ export class AdminPromotionsController {
         ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt ? new Date(body.expiresAt) : null } : {}),
       })
       .where(eq(promotions.id, id));
-    await this.db.insert(auditLogs).values({ actorUserId: staff.user.id, action: "promotion_updated", entityType: "promotion", entityId: id, details: body });
+    await this.db
+      .insert(auditLogs)
+      .values({
+        actorUserId: staff.user.id,
+        action: "promotion_updated",
+        entityType: "promotion",
+        entityId: id,
+        details: body,
+      });
     return { ok: true };
   }
 
   static readonly desc = desc;
   static readonly startOfDay = lagosStartOfDay;
 }
-

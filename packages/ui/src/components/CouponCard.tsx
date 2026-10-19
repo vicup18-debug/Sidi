@@ -32,7 +32,10 @@ export function CouponCard({ code, value, unit, title, condition, tone = "offer"
     }
   };
   return (
-    <article className={cx(styles.card, className)} aria-label={`${title}: ${value} ${unit.toLowerCase()}, code ${code}`}>
+    <article
+      className={cx(styles.card, className)}
+      aria-label={`${title}: ${value} ${unit.toLowerCase()}, code ${code}`}
+    >
       <div className={cx(styles.value, styles[tone])}>
         <span className={styles.amount}>{value}</span>
         <span className={styles.unit}>{unit}</span>

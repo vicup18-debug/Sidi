@@ -330,7 +330,12 @@ export class PaymentsService {
     const [order] = await tx.select({ refunded: orders.refundedAmount }).from(orders).where(eq(orders.id, orderId));
     // keepKobo: the delivery fee once the rider has set off.
     const amount = nairaToKobo(paid.amount) - nairaToKobo(order?.refunded ?? "0") - keepKobo;
-    if (paid.gateway === "paystack" && amount > 0 && this.paystack.enabled && !paid.gatewayReference.endsWith("-demo")) {
+    if (
+      paid.gateway === "paystack" &&
+      amount > 0 &&
+      this.paystack.enabled &&
+      !paid.gatewayReference.endsWith("-demo")
+    ) {
       await this.paystack.refund(paid.gatewayReference, amount);
     }
     await tx.update(payments).set({ status: "refunded", refundedAt: new Date() }).where(eq(payments.id, paid.id));

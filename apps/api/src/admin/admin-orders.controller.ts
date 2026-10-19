@@ -69,7 +69,9 @@ export class AdminOrdersController {
     @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>,
     @Res() response: Response,
   ) {
-    const rows: string[][] = [["Order", "Customer", "Phone", "Branch", "Items", "Total", "Payment", "Type", "Status", "Placed"]];
+    const rows: string[][] = [
+      ["Order", "Customer", "Phone", "Branch", "Items", "Total", "Payment", "Type", "Status", "Placed"],
+    ];
     for (let page = 1; ; page += 1) {
       const result = await this.orders.list(staff, { ...query, page });
       for (const row of result.rows) {
@@ -303,7 +305,10 @@ export class AdminOrdersController {
   @Post("alerts/:id/open")
   @HttpCode(200)
   async open(@Param("id", ParseUUIDPipe) id: string) {
-    await this.db.update(staffAlerts).set({ openedAt: new Date() }).where(and(eq(staffAlerts.id, id), isNull(staffAlerts.openedAt)));
+    await this.db
+      .update(staffAlerts)
+      .set({ openedAt: new Date() })
+      .where(and(eq(staffAlerts.id, id), isNull(staffAlerts.openedAt)));
     return { ok: true };
   }
 
@@ -322,11 +327,24 @@ export class AdminOrdersController {
     if (q.length < 2) return { orders: [], products: [], customers: [] };
     const like = `%${q}%`;
     const orderRows = await this.db
-      .select({ id: orders.id, number: orders.orderNumber, name: users.fullName, total: orders.totalAmount, createdAt: orders.createdAt, branch: branches.name })
+      .select({
+        id: orders.id,
+        number: orders.orderNumber,
+        name: users.fullName,
+        total: orders.totalAmount,
+        createdAt: orders.createdAt,
+        branch: branches.name,
+      })
       .from(orders)
       .innerJoin(users, eq(users.id, orders.userId))
       .innerJoin(branches, eq(branches.id, orders.branchId))
-      .where(and(ne(orders.status, "pending_payment"), inScope(orders.branchId, staff.branchIds), or(ilike(orders.orderNumber, like), ilike(users.fullName, like), ilike(users.phone, like))))
+      .where(
+        and(
+          ne(orders.status, "pending_payment"),
+          inScope(orders.branchId, staff.branchIds),
+          or(ilike(orders.orderNumber, like), ilike(users.fullName, like), ilike(users.phone, like)),
+        ),
+      )
       .orderBy(desc(orders.createdAt))
       .limit(5);
     const productRows = await this.db
@@ -339,7 +357,12 @@ export class AdminOrdersController {
     const customerRows = await this.db
       .select({ id: users.id, name: users.fullName, phone: users.phone, email: users.email })
       .from(users)
-      .where(and(eq(users.role, "customer"), or(ilike(users.fullName, like), ilike(users.phone, like), ilike(users.email, like))))
+      .where(
+        and(
+          eq(users.role, "customer"),
+          or(ilike(users.fullName, like), ilike(users.phone, like), ilike(users.email, like)),
+        ),
+      )
       .limit(5);
     const now = new Date();
     return {
@@ -349,7 +372,11 @@ export class AdminOrdersController {
         detail: `${row.name} · ${row.branch} · ${formatNaira(nairaToKobo(row.total))} · ${ago(row.createdAt, now) === "Now" ? clock(row.createdAt) : ago(row.createdAt, now)}`,
       })),
       products: productRows.map((row) => ({ id: row.id, name: row.name, detail: `SKU ${row.sku}` })),
-      customers: customerRows.map((row) => ({ id: row.id, name: row.name, detail: [row.phone, row.email].filter(Boolean).join(" · ") })),
+      customers: customerRows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        detail: [row.phone, row.email].filter(Boolean).join(" · "),
+      })),
     };
   }
 

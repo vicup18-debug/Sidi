@@ -3,7 +3,17 @@ import { and, asc, count, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, sql 
 import { formatNaira, nairaToKobo, type DashboardDto, type DashboardRange, type KpiDto } from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database } from "../db/client";
-import { branches, deliveries, inventory, orderItems, orderStatusEvents, orders, productVariants, products, riders } from "../db/schema";
+import {
+  branches,
+  deliveries,
+  inventory,
+  orderItems,
+  orderStatusEvents,
+  orders,
+  productVariants,
+  products,
+  riders,
+} from "../db/schema";
 import { dayName, greeting, lagosStartOfDay, shortDayName } from "../common/time";
 import { SettingsService } from "../settings/settings.service";
 import { branchScope, inScope, type StaffContext } from "./staff";
@@ -16,7 +26,11 @@ export function millions(kobo: number, digits = 2): string {
   return `₦${(kobo / 100 / 1_000_000).toFixed(digits)}m`;
 }
 
-export function changeNote(current: number, previous: number, against: string): { note: string | null; tone: KpiDto["noteTone"] } {
+export function changeNote(
+  current: number,
+  previous: number,
+  against: string,
+): { note: string | null; tone: KpiDto["noteTone"] } {
   if (previous <= 0) return { note: null, tone: "secondary" };
   const pct = Math.round(((current - previous) / previous) * 100);
   if (pct === 0) return { note: `Same as ${against}`, tone: "secondary" };
@@ -37,13 +51,30 @@ export class AdminDashboardService {
     const [sold] = await this.db
       .select({ sales: sql<string>`coalesce(sum(${orders.totalAmount} - ${orders.refundedAmount}), 0)`, n: count() })
       .from(orders)
-      .where(and(inScope(orders.branchId, scope), inArray(orders.status, [...SOLD]), gte(orders.createdAt, from), lt(orders.createdAt, to)));
+      .where(
+        and(
+          inScope(orders.branchId, scope),
+          inArray(orders.status, [...SOLD]),
+          gte(orders.createdAt, from),
+          lt(orders.createdAt, to),
+        ),
+      );
     // Cancelled after they were accepted (expired unpaid checkouts don't count).
     const [cancelled] = await this.db
       .select({ n: sql<number>`count(distinct ${orders.id})::int` })
       .from(orders)
-      .innerJoin(orderStatusEvents, and(eq(orderStatusEvents.orderId, orders.id), inArray(orderStatusEvents.status, ["paid", "confirmed"])))
-      .where(and(inScope(orders.branchId, scope), eq(orders.status, "cancelled"), gte(orders.createdAt, from), lt(orders.createdAt, to)));
+      .innerJoin(
+        orderStatusEvents,
+        and(eq(orderStatusEvents.orderId, orders.id), inArray(orderStatusEvents.status, ["paid", "confirmed"])),
+      )
+      .where(
+        and(
+          inScope(orders.branchId, scope),
+          eq(orders.status, "cancelled"),
+          gte(orders.createdAt, from),
+          lt(orders.createdAt, to),
+        ),
+      );
     return { sales: nairaToKobo(sold?.sales ?? "0"), orders: sold?.n ?? 0, cancelled: cancelled?.n ?? 0 };
   }
 
@@ -61,7 +92,13 @@ export class AdminDashboardService {
     const [waiting] = await this.db
       .select({ n: count() })
       .from(orders)
-      .where(and(inScope(orders.branchId, scope), inArray(orders.status, ["paid", "confirmed"]), isNull(orders.pickingStartedAt)));
+      .where(
+        and(
+          inScope(orders.branchId, scope),
+          inArray(orders.status, ["paid", "confirmed"]),
+          isNull(orders.pickingStartedAt),
+        ),
+      );
     // Whole naira: "₦19,476", not "₦19,476.38".
     const aov = cur.orders ? Math.round(cur.sales / cur.orders / 100) * 100 : 0;
     const prevAov = prev.orders ? Math.round(prev.sales / prev.orders) : 0;
@@ -70,7 +107,12 @@ export class AdminDashboardService {
     const aovNote = changeNote(aov, prevAov, against);
     const kpis: KpiDto[] = [
       { label: "Sales", value: formatNaira(cur.sales), note: sales.note, noteTone: sales.tone },
-      { label: "Orders", value: String(cur.orders), note: `${waiting?.n ?? 0} waiting to be picked`, noteTone: "brand" },
+      {
+        label: "Orders",
+        value: String(cur.orders),
+        note: `${waiting?.n ?? 0} waiting to be picked`,
+        noteTone: "brand",
+      },
       { label: "Average order value", value: formatNaira(aov), note: aovNote.note, noteTone: aovNote.tone },
       {
         label: "Cancellation rate",
@@ -93,14 +135,35 @@ export class AdminDashboardService {
 
     // Orders right now.
     const stage = async (where: ReturnType<typeof and>) =>
-      (await this.db.select({ n: count() }).from(orders).where(and(inScope(orders.branchId, scope), where)))[0]?.n ?? 0;
+      (
+        await this.db
+          .select({ n: count() })
+          .from(orders)
+          .where(and(inScope(orders.branchId, scope), where))
+      )[0]?.n ?? 0;
     const today = lagosStartOfDay(now);
     const ordersNow: DashboardDto["ordersNow"] = [
-      { label: "New, not yet picked", count: await stage(and(inArray(orders.status, ["paid", "confirmed"]), isNull(orders.pickingStartedAt))), tone: "neutral" },
-      { label: "Being prepared", count: await stage(and(inArray(orders.status, ["paid", "confirmed"]), isNotNull(orders.pickingStartedAt))), tone: "action" },
-      { label: "Ready to hand over", count: await stage(inArray(orders.status, ["packed", "ready_for_pickup"])), tone: "brand" },
+      {
+        label: "New, not yet picked",
+        count: await stage(and(inArray(orders.status, ["paid", "confirmed"]), isNull(orders.pickingStartedAt))),
+        tone: "neutral",
+      },
+      {
+        label: "Being prepared",
+        count: await stage(and(inArray(orders.status, ["paid", "confirmed"]), isNotNull(orders.pickingStartedAt))),
+        tone: "action",
+      },
+      {
+        label: "Ready to hand over",
+        count: await stage(inArray(orders.status, ["packed", "ready_for_pickup"])),
+        tone: "brand",
+      },
       { label: "Out for delivery", count: await stage(eq(orders.status, "dispatched")), tone: "warning" },
-      { label: "Completed today", count: await stage(and(eq(orders.status, "delivered"), gte(orders.updatedAt, today))), tone: "success" },
+      {
+        label: "Completed today",
+        count: await stage(and(eq(orders.status, "delivered"), gte(orders.updatedAt, today))),
+        tone: "success",
+      },
     ];
 
     // Branches today.
@@ -113,12 +176,26 @@ export class AdminDashboardService {
     for (const branch of branchRows) {
       const t = await this.totals([branch.id], today, now);
       const [fulfil] = await this.db
-        .select({ minutes: sql<number | null>`avg(extract(epoch from (${orderStatusEvents.createdAt} - ${orders.createdAt})) / 60)` })
+        .select({
+          minutes: sql<
+            number | null
+          >`avg(extract(epoch from (${orderStatusEvents.createdAt} - ${orders.createdAt})) / 60)`,
+        })
         .from(orders)
-        .innerJoin(orderStatusEvents, and(eq(orderStatusEvents.orderId, orders.id), eq(orderStatusEvents.status, "delivered")))
+        .innerJoin(
+          orderStatusEvents,
+          and(eq(orderStatusEvents.orderId, orders.id), eq(orderStatusEvents.status, "delivered")),
+        )
         .where(and(eq(orders.branchId, branch.id), gte(orders.createdAt, today), eq(orders.placedAfterHours, false)));
-      const minutes = fulfil?.minutes === null || fulfil?.minutes === undefined ? null : Math.round(Number(fulfil.minutes));
-      branchStats.push({ name: branch.name, orders: t.orders, sales: t.sales, avgFulfilmentMinutes: minutes, slow: minutes !== null && minutes > 50 });
+      const minutes =
+        fulfil?.minutes === null || fulfil?.minutes === undefined ? null : Math.round(Number(fulfil.minutes));
+      branchStats.push({
+        name: branch.name,
+        orders: t.orders,
+        sales: t.sales,
+        avgFulfilmentMinutes: minutes,
+        slow: minutes !== null && minutes > 50,
+      });
     }
 
     // Top sellers today.
@@ -133,7 +210,14 @@ export class AdminDashboardService {
       .innerJoin(orders, eq(orders.id, orderItems.orderId))
       .innerJoin(productVariants, eq(productVariants.id, orderItems.productVariantId))
       .innerJoin(products, eq(products.id, productVariants.productId))
-      .where(and(inScope(orders.branchId, scope), inArray(orders.status, [...SOLD]), gte(orders.createdAt, today), eq(orderItems.unavailable, false)))
+      .where(
+        and(
+          inScope(orders.branchId, scope),
+          inArray(orders.status, [...SOLD]),
+          gte(orders.createdAt, today),
+          eq(orderItems.unavailable, false),
+        ),
+      )
       .groupBy(products.id, products.name, products.soldByWeight)
       .orderBy(sql`sum(${orderItems.quantity}) desc`)
       .limit(5);
@@ -145,7 +229,13 @@ export class AdminDashboardService {
       .from(inventory)
       .innerJoin(branches, eq(branches.id, inventory.branchId))
       .innerJoin(productVariants, eq(productVariants.id, inventory.productVariantId))
-      .where(and(lte(inventory.quantityAvailable, 0), eq(productVariants.isActive, true), inScope(inventory.branchId, scope)));
+      .where(
+        and(
+          lte(inventory.quantityAvailable, 0),
+          eq(productVariants.isActive, true),
+          inScope(inventory.branchId, scope),
+        ),
+      );
     const outProducts = new Set(out.map((row) => row.variantId));
     if (outProducts.size) {
       const perBranch = new Map<string, number>();
@@ -154,10 +244,11 @@ export class AdminDashboardService {
         if (!branchesPerVariant.has(row.variantId)) branchesPerVariant.set(row.variantId, new Set());
         branchesPerVariant.get(row.variantId)!.add(row.branch);
       }
-      for (const set of branchesPerVariant.values()) if (set.size === 1) {
-        const name = [...set][0]!;
-        perBranch.set(name, (perBranch.get(name) ?? 0) + 1);
-      }
+      for (const set of branchesPerVariant.values())
+        if (set.size === 1) {
+          const name = [...set][0]!;
+          perBranch.set(name, (perBranch.get(name) ?? 0) + 1);
+        }
       const top = [...perBranch.entries()].sort((a, b) => b[1] - a[1])[0];
       attention.push({
         kind: "stock",
@@ -171,7 +262,15 @@ export class AdminDashboardService {
       .select({ number: orders.orderNumber, branch: branches.name })
       .from(orders)
       .innerJoin(branches, eq(branches.id, orders.branchId))
-      .where(and(inScope(orders.branchId, scope), inArray(orders.status, ["paid", "confirmed"]), isNull(orders.pickingStartedAt), lt(orders.createdAt, thirty), eq(orders.placedAfterHours, false)))
+      .where(
+        and(
+          inScope(orders.branchId, scope),
+          inArray(orders.status, ["paid", "confirmed"]),
+          isNull(orders.pickingStartedAt),
+          lt(orders.createdAt, thirty),
+          eq(orders.placedAfterHours, false),
+        ),
+      )
       .orderBy(asc(orders.createdAt));
     if (slow.length) {
       attention.push({
@@ -181,7 +280,10 @@ export class AdminDashboardService {
         href: "/orders?tab=new",
       });
     }
-    const pool = await this.db.select().from(riders).where(and(eq(riders.isActive, true), eq(riders.kind, "in_house")));
+    const pool = await this.db
+      .select()
+      .from(riders)
+      .where(and(eq(riders.isActive, true), eq(riders.kind, "in_house")));
     const busy = await this.db
       .select({ riderId: deliveries.riderId, pickedUpAt: deliveries.pickedUpAt, km: orders.deliveryDistanceKm })
       .from(deliveries)
@@ -207,8 +309,14 @@ export class AdminDashboardService {
       });
     }
 
-    const scopeLabel = scope === null ? "across all branches" : scope.length === 1 ? `at ${branchRows[0]?.name ?? "your branch"}` : "across your branches";
-    const period = query.range === "today" ? "today" : query.range === "7d" ? "over the last 7 days" : "over the last 30 days";
+    const scopeLabel =
+      scope === null
+        ? "across all branches"
+        : scope.length === 1
+          ? `at ${branchRows[0]?.name ?? "your branch"}`
+          : "across your branches";
+    const period =
+      query.range === "today" ? "today" : query.range === "7d" ? "over the last 7 days" : "over the last 30 days";
     return {
       greeting: `${greeting(now)}, ${staff.user.fullName.split(" ")[0]}`,
       subtitle: `Here is how Sidi & Sons is doing ${period} ${scopeLabel}.`,
@@ -231,6 +339,13 @@ export class AdminDashboardService {
     return this.db
       .select()
       .from(orders)
-      .where(and(inScope(orders.branchId, scope), ne(orders.status, "pending_payment"), gte(orders.createdAt, from), lt(orders.createdAt, to)));
+      .where(
+        and(
+          inScope(orders.branchId, scope),
+          ne(orders.status, "pending_payment"),
+          gte(orders.createdAt, from),
+          lt(orders.createdAt, to),
+        ),
+      );
   }
 }

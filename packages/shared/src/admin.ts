@@ -165,7 +165,13 @@ export interface AdminOrderDetailDto {
   delivery: { address: string; distance: string | null; note: string | null } | null;
   pickup: { branch: string } | null;
   rider: {
-    assigned: { name: string; phone: string; kind: "in_house" | "third_party"; fee: Kobo | null; statusLabel: string } | null;
+    assigned: {
+      name: string;
+      phone: string;
+      kind: "in_house" | "third_party";
+      fee: Kobo | null;
+      statusLabel: string;
+    } | null;
     options: AdminRiderOption[];
     thirdParty: AdminRiderOption[];
     canAssign: boolean;
@@ -453,7 +459,10 @@ export interface SettingsDto {
     delivers: boolean;
     hoursLabel: string;
     manager: string | null;
+    managerId: string | null;
     online: boolean;
+    /** Current values for "Edit branch". */
+    edit: BranchInput & { opensAt: string; closesAt: string };
   }[];
   staff: {
     id: string;
@@ -486,6 +495,9 @@ export interface BranchInput {
   offersPickup: boolean;
   latitude: number | null;
   longitude: number | null;
+  /** Own hours, used when "Same hours for every branch" is off. "08:00" */
+  opensAt?: string;
+  closesAt?: string;
 }
 
 // ---------- Search ----------
@@ -549,7 +561,12 @@ export function describePromotion(p: {
     const b = lagosDate(new Date(new Date(p.expiresAt).getTime() - 1).toISOString());
     valid = `Valid until ${b.day} ${MONTHS_SHORT[b.month]}`;
   }
-  const once = p.usesPerCustomer === 1 ? "once per customer" : p.usesPerCustomer ? `${p.usesPerCustomer} times per customer` : "";
-  const tail = valid ? ` ${valid}${once ? `, ${once}` : ""}.` : once ? ` ${once.charAt(0).toUpperCase()}${once.slice(1)}.` : "";
+  const once =
+    p.usesPerCustomer === 1 ? "once per customer" : p.usesPerCustomer ? `${p.usesPerCustomer} times per customer` : "";
+  const tail = valid
+    ? ` ${valid}${once ? `, ${once}` : ""}.`
+    : once
+      ? ` ${once.charAt(0).toUpperCase()}${once.slice(1)}.`
+      : "";
   return `${what}${target}${min} with ${p.code}.${tail}`;
 }

@@ -53,11 +53,18 @@ export class AdminInventoryController {
     private readonly settings: SettingsService,
   ) {}
 
-  private async build(staff: StaffContext, query: z.infer<typeof listQuery>): Promise<{ dto: InventoryDto; all: InventoryRow[] }> {
+  private async build(
+    staff: StaffContext,
+    query: z.infer<typeof listQuery>,
+  ): Promise<{ dto: InventoryDto; all: InventoryRow[] }> {
     const scope = branchScope(staff, query.branch);
-    const branchRows = (await this.db.select().from(branches).where(eq(branches.isActive, true)).orderBy(asc(branches.sortOrder), asc(branches.name))).filter(
-      (b) => (scope ? scope.includes(b.id) : true),
-    );
+    const branchRows = (
+      await this.db
+        .select()
+        .from(branches)
+        .where(eq(branches.isActive, true))
+        .orderBy(asc(branches.sortOrder), asc(branches.name))
+    ).filter((b) => (scope ? scope.includes(b.id) : true));
     const variants = await this.db
       .select({ variant: productVariants, product: products })
       .from(productVariants)
@@ -65,7 +72,15 @@ export class AdminInventoryController {
       .where(and(eq(productVariants.isActive, true), isNull(products.archivedAt)))
       .orderBy(asc(products.name), asc(productVariants.position));
     const stock = variants.length
-      ? await this.db.select().from(inventory).where(inArray(inventory.productVariantId, variants.map((v) => v.variant.id)))
+      ? await this.db
+          .select()
+          .from(inventory)
+          .where(
+            inArray(
+              inventory.productVariantId,
+              variants.map((v) => v.variant.id),
+            ),
+          )
       : [];
     const rows: InventoryRow[] = variants
       .filter(({ product }) => !query.q || product.name.toLowerCase().includes(query.q.toLowerCase()))
@@ -74,7 +89,16 @@ export class AdminInventoryController {
           const row = stock.find((s) => s.productVariantId === variant.id && s.branchId === b.id);
           const quantity = row?.quantityAvailable ?? 0;
           const threshold = row?.lowStockThreshold ?? 10;
-          return { branchId: b.id, quantity, tone: (quantity <= 0 ? "error" : quantity <= threshold ? "warning" : "default") as InventoryRow["branches"][number]["tone"], branch: b.name };
+          return {
+            branchId: b.id,
+            quantity,
+            tone: (quantity <= 0
+              ? "error"
+              : quantity <= threshold
+                ? "warning"
+                : "default") as InventoryRow["branches"][number]["tone"],
+            branch: b.name,
+          };
         });
         const alertAt = stock.find((s) => s.productVariantId === variant.id)?.lowStockThreshold ?? 10;
         const out = cells.filter((c) => c.tone === "error");
@@ -114,9 +138,18 @@ export class AdminInventoryController {
       out: rows.filter(isOut).length,
     };
     // Needs attention: out everywhere first, then out somewhere, then low.
-    const rank = (r: InventoryRow) => (r.statusLabel?.startsWith("Out every") || r.statusLabel === "Out of stock" ? 0 : isOut(r) ? 1 : isLow(r) ? 2 : 3);
+    const rank = (r: InventoryRow) =>
+      r.statusLabel?.startsWith("Out every") || r.statusLabel === "Out of stock" ? 0 : isOut(r) ? 1 : isLow(r) ? 2 : 3;
     const filtered = rows
-      .filter((r) => (query.tab === "attention" ? Boolean(r.statusLabel) : query.tab === "low" ? isLow(r) : query.tab === "out" ? isOut(r) : true))
+      .filter((r) =>
+        query.tab === "attention"
+          ? Boolean(r.statusLabel)
+          : query.tab === "low"
+            ? isLow(r)
+            : query.tab === "out"
+              ? isOut(r)
+              : true,
+      )
       .sort((a, b) => (query.tab === "attention" ? rank(a) - rank(b) : 0));
     const runs = await this.db.select().from(stockSyncRuns).orderBy(desc(stockSyncRuns.createdAt)).limit(4);
     const lastGood = runs.find((run) => !run.error);
@@ -134,11 +167,18 @@ export class AdminInventoryController {
         },
         counts,
         rows: filtered,
-        alerts: { email: s.alerts.lowStockEmail, sms: s.alerts.outOfStockSms, dailySummary: s.alerts.dailySummary, defaultLevel: s.alerts.defaultAlertLevel },
+        alerts: {
+          email: s.alerts.lowStockEmail,
+          sms: s.alerts.outOfStockSms,
+          dailySummary: s.alerts.dailySummary,
+          defaultLevel: s.alerts.defaultAlertLevel,
+        },
         sync: {
           unmatched: lastGood?.unmatched ?? [],
           runs: runs.slice(0, 3).map((run) => ({
-            time: sameLagosDay(run.createdAt, now) ? clock(run.createdAt) : `${dayLabel(run.createdAt, now)} ${clock(run.createdAt)}`,
+            time: sameLagosDay(run.createdAt, now)
+              ? clock(run.createdAt)
+              : `${dayLabel(run.createdAt, now)} ${clock(run.createdAt)}`,
             text: run.error
               ? `Sync failed: ${run.error}`
               : `${run.productsSynced.toLocaleString("en-NG")} products synced${run.newProducts ? `, ${run.newProducts} new` : ""}`,
@@ -150,32 +190,55 @@ export class AdminInventoryController {
 
   @Get()
   @UseGuards(StaffGuard)
-  async list(@Staff() staff: StaffContext, @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>): Promise<InventoryDto> {
+  async list(
+    @Staff() staff: StaffContext,
+    @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>,
+  ): Promise<InventoryDto> {
     return (await this.build(staff, query)).dto;
   }
 
   /** "Download report": stock per branch as CSV. */
   @Get("report")
   @UseGuards(StaffGuard)
-  async report(@Staff() staff: StaffContext, @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>, @Res() response: Response) {
+  async report(
+    @Staff() staff: StaffContext,
+    @Query(new ZodPipe(listQuery)) query: z.infer<typeof listQuery>,
+    @Res() response: Response,
+  ) {
     const { dto, all } = await this.build(staff, { ...query, tab: "all" });
     const rows = [["Product", "SKU", ...dto.branches.map((b) => b.name), "Alert at", "Status"]];
-    for (const row of all) rows.push([row.name, row.sku, ...row.branches.map((b) => String(b.quantity)), String(row.alertAt), row.statusLabel ?? "OK"]);
+    for (const row of all)
+      rows.push([
+        row.name,
+        row.sku,
+        ...row.branches.map((b) => String(b.quantity)),
+        String(row.alertAt),
+        row.statusLabel ?? "OK",
+      ]);
     csv(response, "stock.csv", rows);
   }
 
   /** "Alert at": the low-stock level for a product, every branch. */
   @Patch(":variantId")
   @UseGuards(StaffGuard)
-  async setAlert(@Param("variantId", ParseUUIDPipe) variantId: string, @Body(new ZodPipe(alertBody)) body: z.infer<typeof alertBody>) {
-    await this.db.update(inventory).set({ lowStockThreshold: body.alertAt }).where(eq(inventory.productVariantId, variantId));
+  async setAlert(
+    @Param("variantId", ParseUUIDPipe) variantId: string,
+    @Body(new ZodPipe(alertBody)) body: z.infer<typeof alertBody>,
+  ) {
+    await this.db
+      .update(inventory)
+      .set({ lowStockThreshold: body.alertAt })
+      .where(eq(inventory.productVariantId, variantId));
     return { ok: true };
   }
 
   /** Low-stock alerts card. Main admin only, like the rest of Settings. */
   @Patch("alerts/settings")
   @UseGuards(StaffGuard)
-  async alertSettings(@Staff() staff: StaffContext, @Body(new ZodPipe(alertSettings)) body: z.infer<typeof alertSettings>) {
+  async alertSettings(
+    @Staff() staff: StaffContext,
+    @Body(new ZodPipe(alertSettings)) body: z.infer<typeof alertSettings>,
+  ) {
     if (!staff.isMain) throw new ForbiddenException("Only the main admin can change alert settings.");
     const current = await this.settings.get();
     await this.settings.save(
@@ -208,7 +271,10 @@ export class AdminInventoryController {
    */
   @Post("feed")
   @HttpCode(200)
-  async push(@Headers("authorization") auth: string | undefined, @Body(new ZodPipe(feedSchema)) body: z.infer<typeof feedSchema>) {
+  async push(
+    @Headers("authorization") auth: string | undefined,
+    @Body(new ZodPipe(feedSchema)) body: z.infer<typeof feedSchema>,
+  ) {
     const key = process.env.STOCK_FEED_KEY?.trim();
     const given = Buffer.from((auth ?? "").replace(/^Bearer\s+/i, ""));
     const expected = Buffer.from(key ?? "");

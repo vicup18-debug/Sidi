@@ -11,7 +11,18 @@ import { formatNaira, formatPhone } from "@/lib/format";
 import { useAdmin } from "@/lib/session";
 import { useLoad } from "@/lib/useLoad";
 import { Popover } from "@/components/Shell";
-import { Card, ChipTabs, ErrorNote, Loading, PageHeader, Pagination, SelectChip, Stat, Stats, StatusBadge } from "@/components/ui";
+import {
+  Card,
+  ChipTabs,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  Pagination,
+  SelectChip,
+  Stat,
+  Stats,
+  StatusBadge,
+} from "@/components/ui";
 import table from "@/components/table.module.css";
 import styles from "./orders.module.css";
 
@@ -62,11 +73,22 @@ function Orders() {
       />
       {data && (
         <Stats>
-          <Stat label="New orders" value={data.stats.newOrders} tone="brand" active={data.stats.newOrders > 0} onClick={() => choose("new")} />
+          <Stat
+            label="New orders"
+            value={data.stats.newOrders}
+            tone="brand"
+            active={data.stats.newOrders > 0}
+            onClick={() => choose("new")}
+          />
           <Stat label="Being prepared" value={data.stats.preparing} onClick={() => choose("preparing")} />
           <Stat label="Ready to hand over" value={data.stats.ready} onClick={() => choose("ready")} />
           <Stat label="Out for delivery" value={data.stats.out} tone="warning" onClick={() => choose("out")} />
-          <Stat label="Completed today" value={data.stats.completedToday} tone="success" onClick={() => choose("completed")} />
+          <Stat
+            label="Completed today"
+            value={data.stats.completedToday}
+            tone="success"
+            onClick={() => choose("completed")}
+          />
         </Stats>
       )}
       {error && <ErrorNote>{error}</ErrorNote>}

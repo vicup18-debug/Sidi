@@ -518,7 +518,9 @@ export class CatalogService {
       .orderBy(asc(products.popularRank));
     const pickRank = new Map(picked.map((row, index) => [row.id, index]));
     const popular = {
-      items: [...popularAll.items].sort((a, b) => (pickRank.get(a.id) ?? 999) - (pickRank.get(b.id) ?? 999)).slice(0, 5),
+      items: [...popularAll.items]
+        .sort((a, b) => (pickRank.get(a.id) ?? 999) - (pickRank.get(b.id) ?? 999))
+        .slice(0, 5),
     };
     sections.push({
       key: "popular",

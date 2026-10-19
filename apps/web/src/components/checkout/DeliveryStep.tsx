@@ -163,11 +163,11 @@ export function DeliveryStep({
       ? "Add a delivery address to continue."
       : outsideArea
         ? "We don't deliver to this address yet. Switch to pickup or choose another address."
-      : !delivery && !contactValid
-        ? "Add your name and phone number so we can tell you when it's ready."
-        : unavailable
-          ? "Some items don't have enough stock. Reduce or remove them in your cart."
-          : error;
+        : !delivery && !contactValid
+          ? "Add your name and phone number so we can tell you when it's ready."
+          : unavailable
+            ? "Some items don't have enough stock. Reduce or remove them in your cart."
+            : error;
 
   const continueToPayment = () => {
     if (loading || (!quote && !error)) {
@@ -304,11 +304,7 @@ export function DeliveryStep({
                 <div>
                   <p className={styles.noticeTitle}>{outsideTitle(error)}</p>
                   <p className={styles.noticeText}>{outsideText(error)}</p>
-                  <button
-                    type="button"
-                    className={styles.noticeLink}
-                    onClick={() => update({ fulfillment: "pickup" })}
-                  >
+                  <button type="button" className={styles.noticeLink} onClick={() => update({ fulfillment: "pickup" })}>
                     Switch to pickup
                   </button>
                 </div>

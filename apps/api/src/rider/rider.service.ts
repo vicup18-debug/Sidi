@@ -1,9 +1,36 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from "@nestjs/common";
 import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
-import { displayPhone, nairaToKobo, normalisePhone, type RiderAccountDto, type RiderDeliveryDto, type RiderHistoryDto, type RiderHomeDto, type RiderMeDto } from "@sidi/shared";
+import {
+  displayPhone,
+  nairaToKobo,
+  normalisePhone,
+  type RiderAccountDto,
+  type RiderDeliveryDto,
+  type RiderHistoryDto,
+  type RiderHomeDto,
+  type RiderMeDto,
+} from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database } from "../db/client";
-import { addresses, auditLogs, branches, cashHandIns, deliveries, orderItems, orders, riders, userBranchAssignments, users } from "../db/schema";
+import {
+  addresses,
+  auditLogs,
+  branches,
+  cashHandIns,
+  deliveries,
+  orderItems,
+  orders,
+  riders,
+  userBranchAssignments,
+  users,
+} from "../db/schema";
 import type { SessionUser } from "../auth/session";
 import { AuthService } from "../auth/auth.service";
 import { AlertsService } from "../alerts/alerts.service";
@@ -37,7 +64,8 @@ export class RiderService {
       .select()
       .from(riders)
       .where(and(eq(riders.phone, phone), eq(riders.kind, "in_house"), eq(riders.isActive, true)));
-    if (!rider?.userId) throw new UnauthorizedException("This number isn't registered as a Sidi & Sons rider. Call your branch.");
+    if (!rider?.userId)
+      throw new UnauthorizedException("This number isn't registered as a Sidi & Sons rider. Call your branch.");
     return this.auth.sendCode(phone, "rider_sign_in", null, rider.userId);
   }
 
@@ -52,7 +80,10 @@ export class RiderService {
   }
 
   async riderFor(user: SessionUser): Promise<Rider> {
-    const [rider] = await this.db.select().from(riders).where(and(eq(riders.userId, user.id), eq(riders.isActive, true)));
+    const [rider] = await this.db
+      .select()
+      .from(riders)
+      .where(and(eq(riders.userId, user.id), eq(riders.isActive, true)));
     if (!rider) throw new ForbiddenException("You're no longer registered as a rider. Call your branch.");
     return rider;
   }
@@ -67,7 +98,13 @@ export class RiderService {
     const [delivered] = await this.db
       .select({ n: sql<number>`count(*)::int` })
       .from(deliveries)
-      .where(and(eq(deliveries.riderId, rider.id), eq(deliveries.status, "delivered"), gte(deliveries.deliveredAt, lagosStartOfDay(now))));
+      .where(
+        and(
+          eq(deliveries.riderId, rider.id),
+          eq(deliveries.status, "delivered"),
+          gte(deliveries.deliveredAt, lagosStartOfDay(now)),
+        ),
+      );
     const cash = (await cashHeld(this.db, [rider.id])).get(rider.id) ?? 0;
     const parts = rider.fullName.trim().split(/\s+/);
     return {
@@ -92,7 +129,14 @@ export class RiderService {
     const events = await this.db
       .select({ action: auditLogs.action, at: auditLogs.createdAt })
       .from(auditLogs)
-      .where(and(eq(auditLogs.entityType, "rider"), eq(auditLogs.entityId, rider.id), inArray(auditLogs.action, ["duty_on", "duty_off"]), gte(auditLogs.createdAt, new Date(from.getTime() - 86_400_000))))
+      .where(
+        and(
+          eq(auditLogs.entityType, "rider"),
+          eq(auditLogs.entityId, rider.id),
+          inArray(auditLogs.action, ["duty_on", "duty_off"]),
+          gte(auditLogs.createdAt, new Date(from.getTime() - 86_400_000)),
+        ),
+      )
       .orderBy(asc(auditLogs.createdAt));
     let total = 0;
     let since: Date | null = null;
@@ -130,7 +174,15 @@ export class RiderService {
     const counts = await this.db
       .select({ orderId: orderItems.orderId, n: sql<number>`sum(${orderItems.quantity})::int` })
       .from(orderItems)
-      .where(and(inArray(orderItems.orderId, rows.map((r) => r.order.id)), eq(orderItems.unavailable, false)))
+      .where(
+        and(
+          inArray(
+            orderItems.orderId,
+            rows.map((r) => r.order.id),
+          ),
+          eq(orderItems.unavailable, false),
+        ),
+      )
       .groupBy(orderItems.orderId);
     return rows.map(({ delivery, order, branch, customer, address }) => {
       const km = order.deliveryDistanceKm ? Number(order.deliveryDistanceKm) : null;
@@ -161,7 +213,11 @@ export class RiderService {
         readyLabel: packed ? "Packed and ready" : picking ? "Ready in about 5 minutes" : "Waiting to be packed",
         packed,
         packingBadge: packed ? "Packed" : picking ? "Packing, 5 min" : "Not packed yet",
-        customer: { name: recipient, firstName: recipient.split(" ")[0] ?? recipient, phone: address?.phone ?? customer.phone },
+        customer: {
+          name: recipient,
+          firstName: recipient.split(" ")[0] ?? recipient,
+          phone: address?.phone ?? customer.phone,
+        },
         dropOff: {
           line: address ? [address.line1, address.area].filter(Boolean).join(", ") : "",
           area: address?.area ?? null,
@@ -207,11 +263,22 @@ export class RiderService {
     const rider = await this.riderFor(user);
     if (!onDuty) {
       const active = await this.deliveriesFor(rider);
-      if (active.some((d) => d.stage !== "assigned")) throw new ConflictException("Finish your deliveries before going off duty.");
+      if (active.some((d) => d.stage !== "assigned"))
+        throw new ConflictException("Finish your deliveries before going off duty.");
     }
     if (rider.onDuty !== onDuty) {
-      await this.db.update(riders).set({ onDuty, onDutySince: onDuty ? new Date() : null }).where(eq(riders.id, rider.id));
-      await this.db.insert(auditLogs).values({ actorUserId: user.id, action: onDuty ? "duty_on" : "duty_off", entityType: "rider", entityId: rider.id });
+      await this.db
+        .update(riders)
+        .set({ onDuty, onDutySince: onDuty ? new Date() : null })
+        .where(eq(riders.id, rider.id));
+      await this.db
+        .insert(auditLogs)
+        .values({
+          actorUserId: user.id,
+          action: onDuty ? "duty_on" : "duty_off",
+          entityType: "rider",
+          entityId: rider.id,
+        });
     }
     return this.home(user);
   }
@@ -234,7 +301,10 @@ export class RiderService {
     const rider = await this.riderFor(user);
     const { delivery, order } = await this.mine(rider, orderId);
     if (delivery.status === "assigned") {
-      await this.db.update(deliveries).set({ status: "accepted", acceptedAt: new Date() }).where(eq(deliveries.id, delivery.id));
+      await this.db
+        .update(deliveries)
+        .set({ status: "accepted", acceptedAt: new Date() })
+        .where(eq(deliveries.id, delivery.id));
       await this.fulfilment.log(this.db, order.id, user.id, `${rider.fullName} accepted the delivery`);
     }
     return this.delivery(user, orderId);
@@ -244,7 +314,8 @@ export class RiderService {
   async atBranch(user: SessionUser, orderId: string) {
     const rider = await this.riderFor(user);
     const { delivery, order, branch } = await this.mine(rider, orderId);
-    if (!["assigned", "accepted", "at_branch"].includes(delivery.status)) throw new ConflictException("You've already collected this order.");
+    if (!["assigned", "accepted", "at_branch"].includes(delivery.status))
+      throw new ConflictException("You've already collected this order.");
     if (delivery.status !== "at_branch") {
       await this.db
         .update(deliveries)
@@ -276,14 +347,21 @@ export class RiderService {
   }
 
   /** "Confirm delivered" / "Slide when delivered". */
-  async delivered(user: SessionUser, orderId: string, input: { method?: "transfer" | "card" | "cash"; handedTo: "customer" | "someone_else" }) {
+  async delivered(
+    user: SessionUser,
+    orderId: string,
+    input: { method?: "transfer" | "card" | "cash"; handedTo: "customer" | "someone_else" },
+  ) {
     const rider = await this.riderFor(user);
     const { order } = await this.mine(rider, orderId);
-    if (order.paymentMethod === "pay_on_delivery" && !input.method) throw new BadRequestException("Choose how the customer paid.");
+    if (order.paymentMethod === "pay_on_delivery" && !input.method)
+      throw new BadRequestException("Choose how the customer paid.");
     await this.fulfilment.delivered(
       this.actor(rider, user),
       orderId,
-      order.paymentMethod === "pay_on_delivery" ? { method: input.method!, handedTo: input.handedTo } : { method: "transfer", handedTo: input.handedTo },
+      order.paymentMethod === "pay_on_delivery"
+        ? { method: input.method!, handedTo: input.handedTo }
+        : { method: "transfer", handedTo: input.handedTo },
     );
     return this.home(user);
   }
@@ -308,11 +386,17 @@ export class RiderService {
       .innerJoin(orders, eq(orders.id, deliveries.orderId))
       .innerJoin(branches, eq(branches.id, orders.branchId))
       .leftJoin(addresses, eq(addresses.id, orders.addressId))
-      .where(and(eq(deliveries.riderId, rider.id), eq(deliveries.status, "delivered"), gte(deliveries.deliveredAt, from)))
+      .where(
+        and(eq(deliveries.riderId, rider.id), eq(deliveries.status, "delivered"), gte(deliveries.deliveredAt, from)),
+      )
       .orderBy(desc(deliveries.deliveredAt));
     const timed = rows.filter((r) => r.delivery.pickedUpAt && r.delivery.deliveredAt);
     const avg = timed.length
-      ? Math.round(timed.reduce((sum, r) => sum + (r.delivery.deliveredAt!.getTime() - r.delivery.pickedUpAt!.getTime()), 0) / timed.length / 60_000)
+      ? Math.round(
+          timed.reduce((sum, r) => sum + (r.delivery.deliveredAt!.getTime() - r.delivery.pickedUpAt!.getTime()), 0) /
+            timed.length /
+            60_000,
+        )
       : null;
     const cash = (await cashHeld(this.db, [rider.id])).get(rider.id) ?? 0;
     return {
@@ -328,7 +412,10 @@ export class RiderService {
         return {
           orderNumber: r.order.orderNumber,
           place: r.address?.area ?? r.branch,
-          time: range === "today" ? clock(r.delivery.deliveredAt!) : `${dayLabel(r.delivery.deliveredAt!, now)}, ${clock(r.delivery.deliveredAt!)}`,
+          time:
+            range === "today"
+              ? clock(r.delivery.deliveredAt!)
+              : `${dayLabel(r.delivery.deliveredAt!, now)}, ${clock(r.delivery.deliveredAt!)}`,
           amountLabel: collected
             ? `₦${(collected / 100).toLocaleString("en-NG")} ${method === "cash" ? "cash" : method === "card" ? "card" : "transfer"}`
             : "Paid online",
@@ -342,7 +429,12 @@ export class RiderService {
     const rider = await this.riderFor(user);
     const now = new Date();
     const areaIds = rider.areaBranchIds?.length ? rider.areaBranchIds : rider.branchId ? [rider.branchId] : [];
-    const areaRows = areaIds.length ? await this.db.select({ id: branches.id, name: branches.name }).from(branches).where(inArray(branches.id, areaIds)) : [];
+    const areaRows = areaIds.length
+      ? await this.db
+          .select({ id: branches.id, name: branches.name })
+          .from(branches)
+          .where(inArray(branches.id, areaIds))
+      : [];
     const names = areaIds.map((id) => areaRows.find((b) => b.id === id)?.name).filter(Boolean) as string[];
     const handIns = await this.db
       .select({ amount: cashHandIns.amount, at: cashHandIns.createdAt, to: users.fullName })
@@ -354,25 +446,45 @@ export class RiderService {
     const week = await this.db
       .select({ picked: deliveries.pickedUpAt, done: deliveries.deliveredAt })
       .from(deliveries)
-      .where(and(eq(deliveries.riderId, rider.id), eq(deliveries.status, "delivered"), gte(deliveries.deliveredAt, lagosStartOfDay(now, -6))));
+      .where(
+        and(
+          eq(deliveries.riderId, rider.id),
+          eq(deliveries.status, "delivered"),
+          gte(deliveries.deliveredAt, lagosStartOfDay(now, -6)),
+        ),
+      );
     const timed = week.filter((w) => w.picked && w.done);
     const [manager] = rider.branchId
       ? await this.db
           .select({ phone: users.phone })
           .from(userBranchAssignments)
           .innerJoin(users, eq(users.id, userBranchAssignments.userId))
-          .where(and(eq(userBranchAssignments.branchId, rider.branchId), eq(users.role, "store_admin"), isNotNull(users.phone)))
+          .where(
+            and(
+              eq(userBranchAssignments.branchId, rider.branchId),
+              eq(users.role, "store_admin"),
+              isNotNull(users.phone),
+            ),
+          )
           .limit(1)
       : [];
-    const [branch] = rider.branchId ? await this.db.select({ phone: branches.phone }).from(branches).where(eq(branches.id, rider.branchId)) : [];
+    const [branch] = rider.branchId
+      ? await this.db.select({ phone: branches.phone }).from(branches).where(eq(branches.id, rider.branchId))
+      : [];
     const last = handIns[0];
     return {
       me: await this.me(rider, now),
       usualArea: names.length ? names.join(" and ") : "Any branch",
-      lastHandIn: last ? `Last: ₦${(nairaToKobo(last.amount) / 100).toLocaleString("en-NG")} to ${last.to ?? "your manager"}, ${ago(last.at, now).toLowerCase()}` : null,
+      lastHandIn: last
+        ? `Last: ₦${(nairaToKobo(last.amount) / 100).toLocaleString("en-NG")} to ${last.to ?? "your manager"}, ${ago(last.at, now).toLowerCase()}`
+        : null,
       week: {
         deliveries: week.length,
-        avgMinutes: timed.length ? Math.round(timed.reduce((sum, w) => sum + (w.done!.getTime() - w.picked!.getTime()), 0) / timed.length / 60_000) : null,
+        avgMinutes: timed.length
+          ? Math.round(
+              timed.reduce((sum, w) => sum + (w.done!.getTime() - w.picked!.getTime()), 0) / timed.length / 60_000,
+            )
+          : null,
       },
       branchManagerPhone: manager?.phone ?? branch?.phone ?? null,
       headOfficePhone: process.env.HEAD_OFFICE_PHONE?.trim() || null,
@@ -385,9 +497,12 @@ export class RiderService {
     const [rider] = await this.db.select().from(riders).where(eq(riders.userId, user.id));
     if (rider?.onDuty) {
       const active = await this.deliveriesFor(rider);
-      if (active.some((d) => d.stage !== "assigned")) throw new ConflictException("Finish your deliveries before going off duty.");
+      if (active.some((d) => d.stage !== "assigned"))
+        throw new ConflictException("Finish your deliveries before going off duty.");
       await this.db.update(riders).set({ onDuty: false, onDutySince: null }).where(eq(riders.id, rider.id));
-      await this.db.insert(auditLogs).values({ actorUserId: user.id, action: "duty_off", entityType: "rider", entityId: rider.id });
+      await this.db
+        .insert(auditLogs)
+        .values({ actorUserId: user.id, action: "duty_off", entityType: "rider", entityId: rider.id });
     }
   }
 }

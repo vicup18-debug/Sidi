@@ -31,7 +31,7 @@ import {
 } from "../db/schema";
 import { assetUrl } from "../common/assets";
 import { clock, dayLabel, lagosStartOfDay, longDay, monthYear, sameLagosDay } from "../common/time";
-import { packKg } from "../orders/fulfilment.service";
+import { packKg, refundFor } from "../orders/fulfilment.service";
 import { branchScope, inScope, type StaffContext } from "./staff";
 
 const PAGE_SIZE = 20;
@@ -110,7 +110,14 @@ export class AdminOrdersService {
 
   async list(
     staff: StaffContext,
-    query: { tab: AdminOrderTab; branch?: string; type?: "delivery" | "pickup"; range?: string; page: number; q?: string },
+    query: {
+      tab: AdminOrderTab;
+      branch?: string;
+      type?: "delivery" | "pickup";
+      range?: string;
+      page: number;
+      q?: string;
+    },
   ): Promise<AdminOrderListDto> {
     const scope = branchScope(staff, query.branch);
     const now = new Date();
@@ -120,7 +127,9 @@ export class AdminOrdersService {
       inScope(orders.branchId, scope),
       query.type ? eq(orders.fulfillmentType, query.type) : undefined,
       from ? gte(orders.createdAt, from) : undefined,
-      q ? or(ilike(orders.orderNumber, `%${q}%`), ilike(users.fullName, `%${q}%`), ilike(users.phone, `%${q}%`)) : undefined,
+      q
+        ? or(ilike(orders.orderNumber, `%${q}%`), ilike(users.fullName, `%${q}%`), ilike(users.phone, `%${q}%`))
+        : undefined,
     );
     const tabs: AdminOrderTab[] = ["all", "new", "preparing", "ready", "out", "completed", "cancelled"];
     const countRows = await Promise.all(
@@ -132,7 +141,10 @@ export class AdminOrdersService {
           .where(and(base, tabWhere(tab))),
       ),
     );
-    const counts = Object.fromEntries(tabs.map((tab, i) => [tab, countRows[i]?.[0]?.n ?? 0])) as Record<AdminOrderTab, number>;
+    const counts = Object.fromEntries(tabs.map((tab, i) => [tab, countRows[i]?.[0]?.n ?? 0])) as Record<
+      AdminOrderTab,
+      number
+    >;
     // The cards above the table count the same way, but "Completed today" is always today.
     const [completedToday] = await this.db
       .select({ n: count() })
@@ -180,7 +192,14 @@ export class AdminOrdersService {
       scopeLabel = `${b?.name ?? ""} branch`;
     }
     return {
-      dateLabel: query.range === "7d" ? "Last 7 days" : query.range === "30d" ? "Last 30 days" : query.range === "all" ? "All time" : longDay(now),
+      dateLabel:
+        query.range === "7d"
+          ? "Last 7 days"
+          : query.range === "30d"
+            ? "Last 30 days"
+            : query.range === "all"
+              ? "All time"
+              : longDay(now),
       scopeLabel,
       counts,
       stats: {
@@ -218,7 +237,9 @@ export class AdminOrdersService {
           status: order.status,
           statusLabel: badge.label,
           statusTone: badge.tone,
-          placedAt: sameLagosDay(order.createdAt, now) ? clock(order.createdAt) : `${dayLabel(order.createdAt, now)}, ${clock(order.createdAt)}`,
+          placedAt: sameLagosDay(order.createdAt, now)
+            ? clock(order.createdAt)
+            : `${dayLabel(order.createdAt, now)}, ${clock(order.createdAt)}`,
         };
       }),
       page,
@@ -247,12 +268,22 @@ export class AdminOrdersService {
     const badge = adminStatus(order);
     const eventOf = (status: OrderStatus) => [...order.events].reverse().find((event) => event.status === status);
     const actorIds = [
-      ...new Set([order.pickingStartedBy, ...order.events.map((event) => event.actorUserId)].filter((x): x is string => Boolean(x))),
+      ...new Set(
+        [order.pickingStartedBy, ...order.events.map((event) => event.actorUserId)].filter((x): x is string =>
+          Boolean(x),
+        ),
+      ),
     ];
     const activityRows = await this.db
       .select({ log: auditLogs })
       .from(auditLogs)
-      .where(and(eq(auditLogs.entityType, "order"), eq(auditLogs.entityId, order.id), eq(auditLogs.action, "order_activity")))
+      .where(
+        and(
+          eq(auditLogs.entityType, "order"),
+          eq(auditLogs.entityId, order.id),
+          eq(auditLogs.action, "order_activity"),
+        ),
+      )
       .orderBy(desc(auditLogs.createdAt));
     const actorRows = actorIds.length
       ? await this.db.select({ id: users.id, name: users.fullName }).from(users).where(inArray(users.id, actorIds))
@@ -337,7 +368,8 @@ export class AdminOrdersService {
         orderedKg,
         pricePerKg: perKg,
         actualKg: item.actualWeightKg === null ? null : Number(item.actualWeightKg),
-        refund: final === null ? 0 : line - final,
+        // What the shopper gets back for this line, less its share of the coupon ("Refund ₦180").
+        refund: final === null || item.unavailable ? 0 : refundFor(order, [item], order.promotion?.appliesTo ?? null),
       };
     });
     const picked = items.filter((item) => item.picked || item.unavailable).length;
@@ -363,9 +395,21 @@ export class AdminOrdersService {
         disabled: picked < items.length,
       };
     } else if (order.status === "packed" && !delivery) {
-      next = { title: "Next: tell the customer it's ready", detail: "We text them to come and collect it.", action: "ready_for_pickup", actionLabel: "Mark as ready for pickup", disabled: false };
+      next = {
+        title: "Next: tell the customer it's ready",
+        detail: "We text them to come and collect it.",
+        action: "ready_for_pickup",
+        actionLabel: "Mark as ready for pickup",
+        disabled: false,
+      };
     } else if (order.status === "ready_for_pickup") {
-      next = { title: "Next: hand it to the customer", detail: "Check the order number they show you.", action: "collected", actionLabel: "Mark as collected", disabled: false };
+      next = {
+        title: "Next: hand it to the customer",
+        detail: "Check the order number they show you.",
+        action: "collected",
+        actionLabel: "Mark as collected",
+        disabled: false,
+      };
     } else if (order.status === "packed" && delivery) {
       next = d?.riderId
         ? {
@@ -378,7 +422,13 @@ export class AdminOrdersService {
             actionLabel: "Mark as handed to rider",
             disabled: false,
           }
-        : { title: "Next: assign a rider", detail: "Choose an in-house or third-party rider on the right.", action: null, actionLabel: null, disabled: true };
+        : {
+            title: "Next: assign a rider",
+            detail: "Choose an in-house or third-party rider on the right.",
+            action: null,
+            actionLabel: null,
+            disabled: true,
+          };
     } else if (order.status === "dispatched") {
       if (d?.failedAt) {
         next = {
@@ -389,11 +439,20 @@ export class AdminOrdersService {
           disabled: false,
         };
       } else if (d?.rider?.kind === "third_party" && d.status === "picked_up") {
-        next = { title: `${riderName} has the order`, detail: "Update the customer's tracker as the delivery goes.", action: "on_the_way", actionLabel: "Mark as on the way", disabled: false };
+        next = {
+          title: `${riderName} has the order`,
+          detail: "Update the customer's tracker as the delivery goes.",
+          action: "on_the_way",
+          actionLabel: "Mark as on the way",
+          disabled: false,
+        };
       } else {
         next = {
           title: `${riderName ?? "The rider"} is on the way`,
-          detail: d?.rider?.kind === "third_party" ? "Mark it delivered when the rider confirms." : "The rider confirms delivery in the rider app.",
+          detail:
+            d?.rider?.kind === "third_party"
+              ? "Mark it delivered when the rider confirms."
+              : "The rider confirms delivery in the rider app.",
           action: "delivered",
           actionLabel: "Mark as delivered",
           disabled: false,
@@ -407,8 +466,13 @@ export class AdminOrdersService {
     const derived: { at: Date; text: string }[] = [
       { at: order.createdAt, text: `Order placed by ${order.user.fullName}` },
     ];
-    if (online?.paidAt) derived.push({ at: online.paidAt, text: `Payment confirmed: ${cardLabel(online)?.replace(/^(\w+) (\d{4})$/, "$1 ending $2")}` });
-    if (order.paymentMethod === "pay_on_delivery") derived.push({ at: order.createdAt, text: "Pay on delivery: the rider collects" });
+    if (online?.paidAt)
+      derived.push({
+        at: online.paidAt,
+        text: `Payment confirmed: ${cardLabel(online)?.replace(/^(\w+) (\d{4})$/, "$1 ending $2")}`,
+      });
+    if (order.paymentMethod === "pay_on_delivery")
+      derived.push({ at: order.createdAt, text: "Pay on delivery: the rider collects" });
     derived.push({
       at: new Date(order.createdAt.getTime() + 1),
       text: delivery
@@ -416,11 +480,17 @@ export class AdminOrdersService {
         : `Pickup at ${order.branch.name} branch`,
     });
     const activity = [
-      ...activityRows.map(({ log }) => ({ at: log.createdAt, text: String((log.details as { text?: string })?.text ?? "") })),
+      ...activityRows.map(({ log }) => ({
+        at: log.createdAt,
+        text: String((log.details as { text?: string })?.text ?? ""),
+      })),
       ...derived,
     ]
       .sort((a, b) => b.at.getTime() - a.at.getTime())
-      .map((row) => ({ time: sameLagosDay(row.at, now) ? clock(row.at) : `${dayLabel(row.at, now)} ${clock(row.at)}`, text: row.text }));
+      .map((row) => ({
+        time: sameLagosDay(row.at, now) ? clock(row.at) : `${dayLabel(row.at, now)} ${clock(row.at)}`,
+        text: row.text,
+      }));
 
     // ----- Customer -----
     const [history] = await this.db
@@ -448,7 +518,9 @@ export class AdminOrdersService {
                 d.status === "assigned"
                   ? "Notified, not accepted yet"
                   : d.status === "accepted"
-                    ? d.rider.kind === "third_party" ? "Texted the pickup and drop-off" : "Heading to the branch"
+                    ? d.rider.kind === "third_party"
+                      ? "Texted the pickup and drop-off"
+                      : "Heading to the branch"
                     : d.status === "at_branch"
                       ? "Waiting at the branch"
                       : d.status === "picked_up" || d.status === "en_route"
@@ -461,7 +533,8 @@ export class AdminOrdersService {
         options: options.inHouse,
         thirdParty: options.thirdParty,
         canAssign,
-        noFreeRiderNote: free.length === 0 ? `No in-house rider is free${back ? ` for about ${back} minutes` : " right now"}.` : null,
+        noFreeRiderNote:
+          free.length === 0 ? `No in-house rider is free${back ? ` for about ${back} minutes` : " right now"}.` : null,
       };
     }
 
@@ -470,15 +543,20 @@ export class AdminOrdersService {
     const refundDue = nairaToKobo(order.refundDue);
     const refunded = nairaToKobo(order.refundedAmount);
     const discount = nairaToKobo(order.discountAmount);
-    const rows: AdminOrderDetailDto["payment"]["rows"] = [{ label: "Subtotal", value: nairaToKobo(order.subtotal), tone: "default" }];
-    if (discount) rows.push({ label: `Coupon ${order.promotion?.code ?? ""}`.trim(), value: -discount, tone: "success" });
+    const rows: AdminOrderDetailDto["payment"]["rows"] = [
+      { label: "Subtotal", value: nairaToKobo(order.subtotal), tone: "default" },
+    ];
+    if (discount)
+      rows.push({ label: `Coupon ${order.promotion?.code ?? ""}`.trim(), value: -discount, tone: "success" });
     if (delivery) rows.push({ label: "Delivery", value: nairaToKobo(order.deliveryFee), tone: "default" });
     const paidLabel = payment
       ? payment.gateway === "rider"
         ? `Paid on delivery (${cardLabel(payment)})`
         : `Paid by ${cardLabel(payment)}`
       : order.paymentMethod === "pay_on_delivery"
-        ? delivery ? "To collect on delivery" : "To pay at pickup"
+        ? delivery
+          ? "To collect on delivery"
+          : "To pay at pickup"
         : "Total";
     rows.push({
       label: paidLabel,
@@ -499,9 +577,10 @@ export class AdminOrdersService {
       const parts: string[] = [];
       if (lighter) parts.push(`${formatNaira(lighter)} lighter`);
       if (missing) parts.push(`${formatNaira(missing)} unavailable`);
-      const coupon = discount && order.promotion?.discountType === "percentage" && order.promotion.appliesTo !== "delivery_fee"
-        ? `, less the ${Number(order.promotion.discountValue)}% coupon on that amount`
-        : "";
+      const coupon =
+        discount && order.promotion?.discountType === "percentage" && order.promotion.appliesTo !== "delivery_fee"
+          ? `, less the ${Number(order.promotion.discountValue)}% coupon on that amount`
+          : "";
       const to = online ? cardLabel(online) : null;
       refundNote =
         order.paymentMethod === "pay_on_delivery"
@@ -518,15 +597,20 @@ export class AdminOrdersService {
       : payment
         ? "Paid"
         : order.paymentMethod === "pay_on_delivery"
-          ? order.status === "cancelled" ? "Not collected" : "Due on delivery"
-          : order.status === "cancelled" ? "Not paid" : "Awaiting payment";
+          ? order.status === "cancelled"
+            ? "Not collected"
+            : "Due on delivery"
+          : order.status === "cancelled"
+            ? "Not paid"
+            : "Awaiting payment";
 
     // ----- Cancel -----
     const cancellable =
       ["pending_payment", "paid", "confirmed", "packed", "ready_for_pickup"].includes(order.status) ||
       (order.status === "dispatched" && Boolean(d?.failedAt));
     const keepDelivery = Boolean(d?.pickedUpAt);
-    const refundAmount = online && !isRefunded ? total - refunded - (keepDelivery ? nairaToKobo(order.deliveryFee) : 0) : 0;
+    const refundAmount =
+      online && !isRefunded ? total - refunded - (keepDelivery ? nairaToKobo(order.deliveryFee) : 0) : 0;
 
     return {
       id: order.id,
@@ -569,12 +653,16 @@ export class AdminOrdersService {
         refundDue,
         refundNote,
         refundStatus: order.refundStatus,
-        canApproveRefund: staff.isMain && refundDue > refunded && (order.refundStatus === "pending_approval" || order.refundStatus === "failed"),
+        canApproveRefund:
+          staff.isMain &&
+          refundDue > refunded &&
+          (order.refundStatus === "pending_approval" || order.refundStatus === "failed"),
       },
       canCancel: cancellable,
       cancel: cancellable
         ? {
-            refundTo: online && !isRefunded ? (cardLabel(online)?.replace(/^(\w+) (\d{4})$/, "$1 ending $2") ?? null) : null,
+            refundTo:
+              online && !isRefunded ? (cardLabel(online)?.replace(/^(\w+) (\d{4})$/, "$1 ending $2") ?? null) : null,
             refundAmount,
             totalPaid: online ? total : 0,
             note: !online
@@ -614,7 +702,16 @@ export class AdminOrdersService {
         const busy = active.find((row) => row.riderId === r.id);
         const deliveredToday = doneBy.get(r.id) ?? 0;
         if (!r.onDuty || !r.isAvailable) {
-          return { id: r.id, name: r.fullName, phone: r.phone, kind: "in_house", statusLabel: "Off duty today", selectable: false, feePerDelivery: null, order: 3 };
+          return {
+            id: r.id,
+            name: r.fullName,
+            phone: r.phone,
+            kind: "in_house",
+            statusLabel: "Off duty today",
+            selectable: false,
+            feePerDelivery: null,
+            order: 3,
+          };
         }
         if (busy) {
           // A round trip: there and back from the distance, less time already on the road.
@@ -622,7 +719,16 @@ export class AdminOrdersService {
           const gone = busy.pickedUpAt ? Math.floor((now.getTime() - busy.pickedUpAt.getTime()) / 60_000) : 0;
           const back = Math.max(5, Math.round((trip - gone) / 5) * 5);
           backInMinutes = backInMinutes === null ? back : Math.min(backInMinutes, back);
-          return { id: r.id, name: r.fullName, phone: r.phone, kind: "in_house", statusLabel: `On a delivery, back in about ${back} min`, selectable: true, feePerDelivery: null, order: 2 };
+          return {
+            id: r.id,
+            name: r.fullName,
+            phone: r.phone,
+            kind: "in_house",
+            statusLabel: `On a delivery, back in about ${back} min`,
+            selectable: true,
+            feePerDelivery: null,
+            order: 2,
+          };
         }
         return {
           id: r.id,
@@ -639,21 +745,25 @@ export class AdminOrdersService {
       .map(({ order: _o, ...option }) => option);
     const thirdParty = all
       .filter((r) => r.kind === "third_party" && r.isAvailable)
-      .map((r): AdminRiderOption => ({
-        id: r.id,
-        name: r.fullName,
-        phone: r.phone,
-        kind: "third_party",
-        statusLabel: `${r.fullName}, ${r.phone.replace(/^\+234(\d{3})(\d{3})(\d{4})$/, "0$1 $2 $3")}`,
-        selectable: true,
-        feePerDelivery: r.feePerDelivery ? nairaToKobo(r.feePerDelivery) : null,
-      }));
+      .map(
+        (r): AdminRiderOption => ({
+          id: r.id,
+          name: r.fullName,
+          phone: r.phone,
+          kind: "third_party",
+          statusLabel: `${r.fullName}, ${r.phone.replace(/^\+234(\d{3})(\d{3})(\d{4})$/, "0$1 $2 $3")}`,
+          selectable: true,
+          feePerDelivery: r.feePerDelivery ? nairaToKobo(r.feePerDelivery) : null,
+        }),
+      );
     return { inHouse, thirdParty, backInMinutes };
   }
 
   /** Address and promotion lookups used by other admin pages. */
   promotionCode(id: string | null) {
-    return id ? this.db.select({ code: promotions.code }).from(promotions).where(eq(promotions.id, id)) : Promise.resolve([]);
+    return id
+      ? this.db.select({ code: promotions.code }).from(promotions).where(eq(promotions.id, id))
+      : Promise.resolve([]);
   }
 
   async addressFor(orderId: string) {

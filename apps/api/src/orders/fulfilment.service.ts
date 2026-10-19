@@ -231,7 +231,13 @@ export class FulfilmentService {
         await tx
           .update(orderItems)
           .set({ pickedAt: new Date() })
-          .where(and(eq(orderItems.orderId, order.id), sql`${orderItems.pickedAt} is null`, eq(orderItems.unavailable, false)));
+          .where(
+            and(
+              eq(orderItems.orderId, order.id),
+              sql`${orderItems.pickedAt} is null`,
+              eq(orderItems.unavailable, false),
+            ),
+          );
       } else {
         const left = items.filter((item) => !item.pickedAt && !item.unavailable);
         if (left.length) {
@@ -366,7 +372,10 @@ export class FulfilmentService {
       if (rider.kind === "in_house" && (!rider.onDuty || !rider.isAvailable)) {
         throw new ConflictException(`${rider.fullName} is off duty.`);
       }
-      const fee = rider.kind === "third_party" ? (input.fee ?? (rider.feePerDelivery ? nairaToKobo(rider.feePerDelivery) : null)) : null;
+      const fee =
+        rider.kind === "third_party"
+          ? (input.fee ?? (rider.feePerDelivery ? nairaToKobo(rider.feePerDelivery) : null))
+          : null;
       if (rider.kind === "third_party" && (fee === null || fee <= 0)) {
         throw new BadRequestException("Enter the fee agreed for this delivery.");
       }
@@ -557,7 +566,12 @@ export class FulfilmentService {
         .update(orders)
         .set({ cancelReason: input.reason, cancelNote: input.note?.trim() || null })
         .where(eq(orders.id, order.id));
-      await this.cancelInside(tx, { ...order, cancelNote: input.note ?? null }, actor, CANCEL_REASONS[input.reason] ?? input.reason);
+      await this.cancelInside(
+        tx,
+        { ...order, cancelNote: input.note ?? null },
+        actor,
+        CANCEL_REASONS[input.reason] ?? input.reason,
+      );
     });
   }
 
