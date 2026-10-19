@@ -20,6 +20,12 @@ importers:
 
   apps/admin:
     dependencies:
+      '@fontsource-variable/manrope':
+        specifier: 5.2.8
+        version: 5.2.8
+      '@fontsource-variable/plus-jakarta-sans':
+        specifier: 5.2.8
+        version: 5.2.8
       '@sidi/shared':
         specifier: workspace:*
         version: link:../../packages/shared

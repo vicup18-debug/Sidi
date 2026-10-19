@@ -1,3 +1,4 @@
+import type { DeliveryFeeRule } from "./settings";
 import type { Kobo } from "./money";
 
 /** Shapes returned by the API at /api/v1. Prices are always kobo. */
@@ -80,6 +81,10 @@ export interface ProductDetailDto {
   boxLabel: string;
   boxContents: string[];
   isPerishable: boolean;
+  /** "Returns: 7 days" (168) / "Returns: 24 hours" (24); null when it can't be returned. */
+  returnWindowHours: number | null;
+  /** "Pay on delivery available" */
+  payOnDelivery: boolean;
   related: ProductDto[];
 }
 
@@ -100,8 +105,25 @@ export interface HomeSectionDto {
   products: ProductDto[];
 }
 
+/** A "Coupon card" in "Coupons for you" on Home. */
+export interface HomeCouponDto {
+  code: string;
+  /** Big value on the coloured side: "10%", "₦500", "Free" */
+  value: string;
+  /** Under the value: "OFF" or "DELIVERY" */
+  unit: string;
+  /** "Your first order", "Delivery fee", "Your order" */
+  title: string;
+  /** "On orders above ₦10,000" */
+  condition: string;
+  /** Red for money off the order (offers), blue for delivery-fee coupons. */
+  tone: "offer" | "brand";
+}
+
 export interface HomeFeedDto {
   sections: HomeSectionDto[];
+  /** "Coupons for you": promotions shown on Home (admin "Show in Coupons for you"). */
+  coupons: HomeCouponDto[];
   /** "Shop by category" tiles on the signed-out Home. */
   categories: CategoryDto[];
 }
@@ -130,17 +152,22 @@ export interface PickupBranchDto {
 export interface CouponDto {
   code: string;
   description: string | null;
-  discountType: "percentage" | "fixed_amount";
+  discountType: "percentage" | "fixed_amount" | "free_delivery";
   discountValue: number;
   minOrderValue: Kobo;
+  appliesTo: "subtotal" | "delivery_fee" | "categories";
+  /** appliesTo "categories": slugs it covers, sub-categories included. */
+  categorySlugs: string[] | null;
 }
 
 export type FulfillmentType = "delivery" | "pickup";
 
-export type PaymentMethod = "card" | "bank_transfer" | "mobile_money";
+export type PaymentMethod = "card" | "bank_transfer" | "mobile_money" | "pay_on_delivery";
 
 export type OrderStatus =
   | "pending_payment"
+  /** Pay on delivery: accepted, paid to the rider at the door. Moves along like a paid order. */
+  | "confirmed"
   | "paid"
   | "packed"
   | "ready_for_pickup"
@@ -193,6 +220,17 @@ export interface QuoteDto {
   distanceKm: number | null;
   coupon: CouponDto | null;
   couponError: string | null;
+  /** The branch that packs the order (nearest one that delivers, or the chosen pickup branch). */
+  branchName: string;
+  /**
+   * Set when the branch is closed now ("We are closed for today"): when it opens again.
+   * opensAt "8am", day "tomorrow" / "today" / "on Monday", readyAt (pickup) "8:30am".
+   */
+  afterHours: { opensAt: string; when: "today" | "tomorrow" | "later"; day: string; readyAt: string } | null;
+  /** Every item allows it and it's switched on in Settings: "Pay on delivery" at Review and pay. */
+  payOnDeliveryAvailable: boolean;
+  /** Payment methods switched on in Settings. */
+  paymentMethods: { card: boolean; bankTransfer: boolean; mobileMoney: boolean; payOnDelivery: boolean };
 }
 
 export interface CreateOrderRequest extends QuoteRequest {
@@ -424,4 +462,32 @@ export interface PaymentStatusDto {
   total: Kobo;
   /** False once the order is paid by another attempt, cancelled, or otherwise can't be paid. */
   canRetry: boolean;
+}
+
+// ---------- Store (public settings) ----------
+
+export interface StoreBranchDto {
+  id: string;
+  name: string;
+  /** "Malali, Kaduna" */
+  label: string;
+  address: string;
+  city: string;
+  phone: string | null;
+  /** Delivers from this branch (Abuja branches are pickup only). */
+  delivers: boolean;
+}
+
+/** GET /store: what the storefront needs from admin Settings. */
+export interface StoreInfoDto {
+  deliveryFee: DeliveryFeeRule;
+  deliveryCity: string;
+  pickupOnlyCities: string[];
+  opensAt: string;
+  closesAt: string;
+  /** "8am to 8pm" */
+  hoursLabel: string;
+  acceptAfterClosing: boolean;
+  paymentMethods: { card: boolean; bankTransfer: boolean; mobileMoney: boolean; payOnDelivery: boolean };
+  branches: StoreBranchDto[];
 }

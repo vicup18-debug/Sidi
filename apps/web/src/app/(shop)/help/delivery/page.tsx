@@ -1,11 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { DELIVERY_ETA_MINUTES, DELIVERY_PRICING, PICKUP_READY_MINUTES, formatNaira } from "@sidi/shared";
+import { DEFAULT_SETTINGS, DELIVERY_ETA_MINUTES, PICKUP_READY_MINUTES, formatNaira } from "@sidi/shared";
 import { InfoPage, InfoSection } from "@/components/info/InfoPage";
+import { safely } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 export const metadata: Metadata = { title: "Delivery and pickup" };
 
-export default function DeliveryHelpPage() {
+export default async function DeliveryHelpPage() {
+  // The fee rule and delivery city come from admin Settings.
+  const store = await safely(serverApi.store());
+  const fee = store?.deliveryFee ?? DEFAULT_SETTINGS.deliveryFee;
+  const city = store?.deliveryCity ?? DEFAULT_SETTINGS.deliveryCity;
   return (
     <InfoPage title="Delivery and pickup" intro="Get your order brought to your door, or collect it from a branch.">
       <InfoSection id="delivery" title="Delivery">
@@ -15,11 +21,11 @@ export default function DeliveryHelpPage() {
             {DELIVERY_ETA_MINUTES.max} minutes after your order is packed.
           </li>
           <li>
-            The fee depends on distance: {formatNaira(DELIVERY_PRICING.baseFee)} plus{" "}
-            {formatNaira(DELIVERY_PRICING.perKm)} per km, rounded to the nearest {formatNaira(DELIVERY_PRICING.roundTo)}
-            . You see the exact fee at checkout before you pay.
+            The fee depends on distance: {formatNaira(fee.baseFee)} plus {formatNaira(fee.perKm)} per km, rounded to
+            the nearest {formatNaira(fee.roundTo)}. It is at least {formatNaira(fee.minFee)} and never more than{" "}
+            {formatNaira(fee.maxFee)}. You see the exact fee at checkout before you pay.
           </li>
-          <li>We deliver up to {DELIVERY_PRICING.maxDistanceKm}km from a branch. Further away, choose pickup.</li>
+          <li>We deliver within {city} for now. Elsewhere, order online and pick up from a branch.</li>
           <li>
             We text you when your order is packed, handed to a rider and on its way. You can call your rider from the
             order page.

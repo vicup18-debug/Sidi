@@ -6,6 +6,6 @@ import { PaystackClient } from "./paystack.client";
 @Module({
   controllers: [PaymentsController],
   providers: [PaymentsService, PaystackClient],
-  exports: [PaymentsService],
+  exports: [PaymentsService, PaystackClient],
 })
 export class PaymentsModule {}

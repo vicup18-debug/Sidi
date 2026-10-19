@@ -323,3 +323,13 @@
     line-height: 36px;
   }
 }
+
+/* "Coupons for you" (Coupon card: 384px wide in the design). */
+.coupons {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 384px));
+  gap: var(--space-4);
+}

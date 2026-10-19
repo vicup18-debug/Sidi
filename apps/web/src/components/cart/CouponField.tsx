@@ -10,9 +10,9 @@ import { useCart } from "@/lib/cart";
 import styles from "./CouponField.module.css";
 
 export function couponLabel(coupon: { code: string; discountType: string; discountValue: number }): string {
-  return coupon.discountType === "percentage"
-    ? `${coupon.code} applied, ${coupon.discountValue}% off`
-    : `${coupon.code} applied`;
+  if (coupon.discountType === "percentage") return `${coupon.code} applied, ${coupon.discountValue}% off`;
+  if (coupon.discountType === "free_delivery") return `${coupon.code} applied, free delivery`;
+  return `${coupon.code} applied`;
 }
 
 /**
@@ -44,6 +44,13 @@ export function CouponField({ layout = "panel" }: { layout?: "panel" | "page" })
             <AlertCircle aria-hidden strokeWidth={2} />
             Add a little more: this code needs an order above {formatNaira(cart.coupon.minOrderValue)}.
           </p>
+        ) : cart.totals.couponError === "no_eligible_items" ? (
+          <p className={styles.error}>
+            <AlertCircle aria-hidden strokeWidth={2} />
+            This code is for other categories. Nothing in your cart qualifies yet.
+          </p>
+        ) : cart.coupon.discountType === "free_delivery" || cart.coupon.appliesTo === "delivery_fee" ? (
+          <p className={styles.saved}>Taken off your delivery fee at checkout</p>
         ) : (
           <p className={styles.saved}>You saved {formatNaira(cart.totals.discount)} on this order</p>
         )}
@@ -68,6 +75,12 @@ export function CouponField({ layout = "panel" }: { layout?: "panel" | "page" })
             Add a little more: this code needs an order above the minimum.
           </p>
         )}
+        {cart.totals.couponError === "no_eligible_items" && (
+          <p className={styles.error}>
+            <AlertCircle aria-hidden strokeWidth={2} />
+            Nothing in your cart qualifies for this code yet.
+          </p>
+        )}
       </div>
     );
   }
@@ -85,6 +98,8 @@ export function CouponField({ layout = "panel" }: { layout?: "panel" | "page" })
         discountType: coupon.discountType,
         discountValue: coupon.discountValue,
         minOrderValue: coupon.minOrderValue,
+        appliesTo: coupon.appliesTo,
+        categorySlugs: coupon.categorySlugs,
       });
       setCode("");
     } catch (caught) {

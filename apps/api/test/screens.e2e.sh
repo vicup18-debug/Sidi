@@ -4,6 +4,7 @@
 # Needs: the seeded API with AUTH_EXPOSE_CODES=true and the fake Paystack (as in CI), psql and DATABASE_URL,
 # SEED_STAFF_PASSWORD (the seed's store manager) and API_LOG (the API's log file, for the reset email).
 source "$(dirname "$0")/lib.sh"
+restock
 P="${FAKE_PAYSTACK_URL:-http://localhost:4010}"
 STAFF_EMAIL="${SEED_STAFF_EMAIL:-manager@sidiandsons.example}"
 STAFF_PASSWORD="${SEED_STAFF_PASSWORD:?set SEED_STAFF_PASSWORD (and seed with it)}"
@@ -68,15 +69,15 @@ check "password change needs the current one" \
   "$(status_of POST /me/password '{"currentPassword":"wrong","newPassword":"Brandnew1!"}' "$NEW")" 400
 check "password changed" "$(call POST /me/password '{"currentPassword":"NewPassw0rd!","newPassword":"Brandnew1!"}' "$NEW" | json "d['ok']")" True
 
-ADDR='{"label":"Home","fullName":"Chidi Eze","phone":"08091112222","line1":"3 Gana Street","area":"Maitama","city":"Abuja","state":"FCT","isDefault":true}'
+ADDR='{"label":"Home","fullName":"Chidi Eze","phone":"08091112222","line1":"3 Ahmadu Bello Way","area":"Kaduna Central","city":"Kaduna","state":"Kaduna","isDefault":true}'
 A1=$(call POST /me/addresses "$ADDR" "$NEW" | json "d['id']")
-A2=$(call POST /me/addresses '{"label":"Other","name":"Mum'"'"'s place","fullName":"Mrs Eze","phone":"08093334444","line1":"8 Ladi Kwali Street","area":"Wuse 2","city":"Abuja","state":"FCT"}' "$NEW" | json "d['id']")
+A2=$(call POST /me/addresses '{"label":"Other","name":"Mum'"'"'s place","fullName":"Mrs Eze","phone":"08093334444","line1":"8 Kachia Road","area":"Barnawa","city":"Kaduna","state":"Kaduna"}' "$NEW" | json "d['id']")
 L=$(call GET /me/addresses "" "$NEW")
 check "two addresses, default first" "$(echo "$L" | json "len(d), d[0]['id'] == '$A1', d[0]['isDefault']")" "2 True True"
 call POST "/me/addresses/$A2/default" "" "$NEW" >/dev/null
 check "set as default moves the default" "$(call GET /me/addresses "" "$NEW" | json "[a['isDefault'] for a in d if a['id']=='$A2'][0]")" True
-R=$(call PUT "/me/addresses/$A1" '{"label":"Work","fullName":"Chidi Eze","phone":"08091112222","line1":"5 Gana Street","area":"Maitama","city":"Abuja","state":"FCT","landmark":"Opposite the park"}' "$NEW")
-check "edit address" "$(echo "$R" | json "d['line1'], d['label'], d['landmark']")" "5 Gana Street Work Opposite the park"
+R=$(call PUT "/me/addresses/$A1" '{"label":"Work","fullName":"Chidi Eze","phone":"08091112222","line1":"5 Ahmadu Bello Way","area":"Kaduna Central","city":"Kaduna","state":"Kaduna","landmark":"Opposite the park"}' "$NEW")
+check "edit address" "$(echo "$R" | json "d['line1'], d['label'], d['landmark']")" "5 Ahmadu Bello Way Work Opposite the park"
 check "someone else's address can't be edited" "$(status_of PUT "/me/addresses/$A1" "$ADDR" "$ADA")" 404
 call DELETE "/me/addresses/$A1" "" "$NEW" >/dev/null
 check "delete address" "$(call GET /me/addresses "" "$NEW" | json "len(d)")" 1
@@ -96,7 +97,7 @@ check "+1 product beyond the three thumbnails" "$(echo "$O" | json "d['orders'][
 D=$(call GET "/me/orders?tab=delivered" "" "$ADA")
 check "Delivered tab includes a collected pickup" "$(echo "$D" | json "'Collected' in [o['statusLabel'] for o in d['orders']]")" True
 T=$(call GET /me/orders/SS-1042 "" "$ADA")
-check "tracking: rider Musa" "$(echo "$T" | json "d['rider']['name']")" Musa
+check "tracking: rider Chinedu (Riders frame)" "$(echo "$T" | json "d['rider']['name']")" Chinedu
 check "tracking: five steps done or current" "$(echo "$T" | json "[s['state'] for s in d['steps']]")" \
   "['done', 'done', 'done', 'done', 'current', 'upcoming']"
 check "tracking: paid by bank transfer" "$(echo "$T" | json "d['paymentLabel']")" "Paid by bank transfer"

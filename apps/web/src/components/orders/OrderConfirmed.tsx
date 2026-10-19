@@ -47,7 +47,9 @@ export function OrderConfirmed({ order }: { order: OrderDetailDto }) {
             <dd>
               {order.paid
                 ? `${formatNaira(order.total)}${order.paidWith ? ` by ${order.paidWith}` : ""}`
-                : `${formatNaira(order.total)}, awaiting payment`}
+                : /^Pay (on delivery|at pickup)$/.test(order.paymentLabel)
+                  ? `${formatNaira(order.total)}, ${order.paymentLabel.toLowerCase()}`
+                  : `${formatNaira(order.total)}, awaiting payment`}
             </dd>
           </div>
           <div>

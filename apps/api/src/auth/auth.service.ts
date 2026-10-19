@@ -28,7 +28,7 @@ const MAX_CODE_ATTEMPTS = 5;
 const RESET_TTL_MS = 60 * 60_000;
 export const MIN_PASSWORD_LENGTH = 8;
 
-type CodePurpose = "sign_in" | "sign_up" | "change_phone";
+type CodePurpose = "sign_in" | "sign_up" | "change_phone" | "rider_sign_in";
 interface SignUpPayload {
   fullName: string;
   email: string | null;
@@ -323,7 +323,8 @@ export class AuthService {
     return { shopper };
   }
 
-  private async sendCode(
+  /** Also used by the rider app ("rider_sign_in"). */
+  async sendCode(
     phone: string,
     purpose: CodePurpose,
     payload: SignUpPayload | null = null,
@@ -363,7 +364,10 @@ export class AuthService {
     await this.messaging
       .sms({
         to: phone,
-        text: `Your Sidi and Sons code is ${code}. It expires in 10 minutes. Never share it with anyone.`,
+        text:
+          purpose === "rider_sign_in"
+            ? `Your Sidi and Sons rider code is ${code}. It expires in 10 minutes. Never share it with anyone.`
+            : `Your Sidi and Sons code is ${code}. It expires in 10 minutes. Never share it with anyone.`,
       })
       .catch((error: unknown) => {
         this.logger.error(`SMS to ${phone} failed: ${String(error)}`);
@@ -378,7 +382,7 @@ export class AuthService {
     };
   }
 
-  private async consumeCode(phone: string, codeInput: string, purposes: CodePurpose[]) {
+  async consumeCode(phone: string, codeInput: string, purposes: CodePurpose[]) {
     const code = codeInput.replace(/\D/g, "");
     const [row] = await this.db
       .select()

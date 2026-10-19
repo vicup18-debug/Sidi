@@ -1,12 +1,14 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, type SQL } from "drizzle-orm";
 import {
   discountPercent,
+  formatNaira,
   nairaToKobo,
   type BranchDto,
   type CategoryDto,
   type CategoryMenuDto,
   type FacetCount,
+  type HomeCouponDto,
   type HomeFeedDto,
   type HomeSectionDto,
   type ProductDetailDto,
@@ -27,6 +29,7 @@ import {
   productImages,
   products,
   productVariants,
+  promotions,
   searchLogs,
 } from "../db/schema";
 import { assetUrl } from "../common/assets";
@@ -116,8 +119,8 @@ export class CatalogService {
     const rows = await this.db
       .select()
       .from(branches)
-      .where(eq(branches.isActive, true))
-      .orderBy(asc(branches.createdAt));
+      .where(and(eq(branches.isActive, true), eq(branches.isOnline, true)))
+      .orderBy(asc(branches.sortOrder), asc(branches.createdAt));
     return rows.map((branch) => ({
       id: branch.id,
       name: branch.name,
@@ -132,8 +135,12 @@ export class CatalogService {
     const [branch] = await db
       .select()
       .from(branches)
-      .where(branchId ? and(eq(branches.id, branchId), eq(branches.isActive, true)) : eq(branches.isActive, true))
-      .orderBy(desc(branches.offersDelivery), asc(branches.createdAt))
+      .where(
+        branchId
+          ? and(eq(branches.id, branchId), eq(branches.isActive, true))
+          : and(eq(branches.isActive, true), eq(branches.isOnline, true)),
+      )
+      .orderBy(desc(branches.offersDelivery), asc(branches.sortOrder), asc(branches.createdAt))
       .limit(1);
     if (!branch) {
       throw new NotFoundException(
@@ -383,6 +390,8 @@ export class CatalogService {
       boxLabel: row.boxLabel ?? "What is in the box",
       boxContents: row.boxContents ?? [],
       isPerishable: row.isPerishable,
+      returnWindowHours: row.returnWindowHours,
+      payOnDelivery: row.allowPayOnDelivery,
       related,
     };
   }
@@ -500,7 +509,17 @@ export class CatalogService {
       products: deals.items,
     });
 
-    const popular = await this.listProducts({ branchId: branch.id, sort: "featured", limit: 5 });
+    // "Feature on Home: Popular this week" picks go first; the rest by popularity.
+    const popularAll = await this.listProducts({ branchId: branch.id, sort: "featured", limit: 60 });
+    const picked = await this.db
+      .select({ id: products.id })
+      .from(products)
+      .where(and(eq(products.isActive, true), isNotNull(products.popularRank)))
+      .orderBy(asc(products.popularRank));
+    const pickRank = new Map(picked.map((row, index) => [row.id, index]));
+    const popular = {
+      items: [...popularAll.items].sort((a, b) => (pickRank.get(a.id) ?? 999) - (pickRank.get(b.id) ?? 999)).slice(0, 5),
+    };
     sections.push({
       key: "popular",
       title: "Popular this week",
@@ -514,7 +533,58 @@ export class CatalogService {
       .from(categories)
       .where(and(eq(categories.isActive, true), eq(categories.showOnHome, true), isNull(categories.parentId)))
       .orderBy(asc(categories.sortOrder));
-    return { sections, categories: categoryRows.map((category) => toCategoryDto(category, null, [])) };
+    // "Coupons for you": promotions switched on for Home in the admin.
+    const now = new Date();
+    const hasOrdered = options.shopperId
+      ? (
+          await this.db
+            .select({ id: orders.id })
+            .from(orders)
+            .where(
+              and(
+                eq(orders.userId, options.shopperId),
+                notInArray(orders.status, ["cancelled", "failed", "pending_payment"]),
+              ),
+            )
+            .limit(1)
+        ).length > 0
+      : false;
+    const coupons = (
+      await this.db
+        .select()
+        .from(promotions)
+        .where(and(eq(promotions.isActive, true), eq(promotions.showOnHome, true)))
+        .orderBy(asc(promotions.createdAt))
+    )
+      .filter((p) => (!p.startsAt || p.startsAt <= now) && (!p.expiresAt || p.expiresAt > now))
+      .filter((p) => p.maxUses === null || p.timesUsed < p.maxUses)
+      // First-order codes only for shoppers who haven't ordered yet (same rule as checkout).
+      .filter((p) => !p.firstOrderOnly || !hasOrdered)
+      .slice(0, 4)
+      .map((p): HomeCouponDto => {
+        const onDelivery = p.discountType === "free_delivery" || p.appliesTo === "delivery_fee";
+        const minimum = nairaToKobo(p.minOrderValue);
+        return {
+          code: p.code,
+          value:
+            p.discountType === "free_delivery"
+              ? "Free"
+              : p.discountType === "percentage"
+                ? `${Number(p.discountValue)}%`
+                : formatNaira(nairaToKobo(p.discountValue)),
+          unit: p.discountType === "free_delivery" ? "DELIVERY" : "OFF",
+          title: p.firstOrderOnly
+            ? "Your first order"
+            : onDelivery
+              ? "Delivery fee"
+              : p.appliesTo === "categories"
+                ? "Selected categories"
+                : "Your order",
+          condition: minimum > 0 ? `On orders above ${formatNaira(minimum)}` : "On any order",
+          tone: onDelivery ? "brand" : "offer",
+        };
+      });
+    return { sections, coupons, categories: categoryRows.map((category) => toCategoryDto(category, null, [])) };
   }
 }
 

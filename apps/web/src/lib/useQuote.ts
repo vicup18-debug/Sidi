@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { QuoteDto, SavedAddressDto } from "@sidi/shared";
-import { storeApi } from "./api";
+import { ApiError, storeApi } from "./api";
 import { useCart } from "./cart";
 import { selectedAddress, type CheckoutState } from "./checkout";
 
@@ -16,6 +16,8 @@ export function useQuote(checkout: CheckoutState & { ready: boolean }, savedAddr
   const cart = useCart();
   const [quote, setQuote] = useState<Quote | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // e.g. "outside_delivery_area": the address is outside the delivery city.
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const requestId = useRef(0);
 
@@ -48,10 +50,15 @@ export function useQuote(checkout: CheckoutState & { ready: boolean }, savedAddr
           if (id !== requestId.current) return;
           setQuote(result);
           setError(null);
+          setErrorCode(null);
         })
         .catch((caught: unknown) => {
           if (id !== requestId.current) return;
           setError(caught instanceof Error ? caught.message : "We couldn't price your order.");
+          const body = caught instanceof ApiError ? caught.body : null;
+          setErrorCode(
+            body && typeof body === "object" && "code" in body && typeof body.code === "string" ? body.code : null,
+          );
         })
         .finally(() => id === requestId.current && setLoading(false));
     }, 150);
@@ -59,5 +66,5 @@ export function useQuote(checkout: CheckoutState & { ready: boolean }, savedAddr
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` captures every input
   }, [key, cart.ready, checkout.ready]);
 
-  return { quote, error, loading };
+  return { quote, error, errorCode, loading };
 }

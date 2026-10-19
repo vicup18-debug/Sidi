@@ -10,11 +10,17 @@ import { and, eq, gt, ne } from "drizzle-orm";
 import type { NextFunction, Request, Response } from "express";
 import { InjectDb } from "../db/database.module";
 import type { Database } from "../db/client";
-import { sessions, users } from "../db/schema";
+import { sessions, users, type SessionKind } from "../db/schema";
 import { newToken, sha256 } from "./crypto";
 
 export const SESSION_COOKIE = "sidi_session";
-const SESSION_DAYS = 30;
+/** Shoppers, staff (admin app) and riders each have their own cookie, so one can't stand in for another. */
+export const SESSION_COOKIES: Record<SessionKind, string> = {
+  shop: SESSION_COOKIE,
+  staff: "sidi_staff",
+  rider: "sidi_rider",
+};
+const SESSION_DAYS_BY_KIND: Record<SessionKind, number> = { shop: 30, staff: 7, rider: 30 };
 /** Sessions are extended at most once a day, so most requests don't write. */
 const TOUCH_AFTER_MS = 24 * 60 * 60 * 1000;
 
@@ -23,6 +29,12 @@ export type SessionUser = typeof users.$inferSelect;
 export interface AuthedRequest extends Request {
   user?: SessionUser;
   sessionId?: string;
+  /** Signed in to the admin app. */
+  staff?: SessionUser;
+  staffSessionId?: string;
+  /** Signed in to the rider app. */
+  rider?: SessionUser;
+  riderSessionId?: string;
 }
 
 export function readCookie(header: string | undefined, name: string): string | null {
@@ -47,37 +59,40 @@ function cookieOptions(maxAgeSeconds: number): string {
 export class SessionService {
   constructor(@InjectDb() private readonly db: Database) {}
 
-  async create(userId: string, response: Response, userAgent?: string): Promise<void> {
+  async create(userId: string, response: Response, userAgent?: string, kind: SessionKind = "shop"): Promise<void> {
     const token = newToken();
+    const days = SESSION_DAYS_BY_KIND[kind];
     await this.db.insert(sessions).values({
       userId,
+      kind,
       tokenHash: sha256(token),
       userAgent: userAgent?.slice(0, 255),
-      expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000),
+      expiresAt: new Date(Date.now() + days * 86_400_000),
     });
-    response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${token}; ${cookieOptions(SESSION_DAYS * 86_400)}`);
+    response.setHeader("Set-Cookie", `${SESSION_COOKIES[kind]}=${token}; ${cookieOptions(days * 86_400)}`);
   }
 
-  async resolve(token: string): Promise<{ user: SessionUser; sessionId: string } | null> {
+  async resolve(token: string, kind: SessionKind = "shop"): Promise<{ user: SessionUser; sessionId: string } | null> {
     const [row] = await this.db
       .select({ session: sessions, user: users })
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
-      .where(and(eq(sessions.tokenHash, sha256(token)), gt(sessions.expiresAt, new Date())))
+      .where(and(eq(sessions.tokenHash, sha256(token)), eq(sessions.kind, kind), gt(sessions.expiresAt, new Date())))
       .limit(1);
     if (!row || !row.user.isActive) return null;
     if (Date.now() - row.session.lastSeenAt.getTime() > TOUCH_AFTER_MS) {
+      const days = SESSION_DAYS_BY_KIND[kind];
       await this.db
         .update(sessions)
-        .set({ lastSeenAt: new Date(), expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000) })
+        .set({ lastSeenAt: new Date(), expiresAt: new Date(Date.now() + days * 86_400_000) })
         .where(eq(sessions.id, row.session.id));
     }
     return { user: row.user, sessionId: row.session.id };
   }
 
-  async destroy(sessionId: string | undefined, response: Response): Promise<void> {
+  async destroy(sessionId: string | undefined, response: Response, kind: SessionKind = "shop"): Promise<void> {
     if (sessionId) await this.db.delete(sessions).where(eq(sessions.id, sessionId));
-    response.setHeader("Set-Cookie", `${SESSION_COOKIE}=; ${cookieOptions(0)}`);
+    response.setHeader("Set-Cookie", `${SESSION_COOKIES[kind]}=; ${cookieOptions(0)}`);
   }
 
   async destroyAllFor(userId: string): Promise<void> {
@@ -99,13 +114,26 @@ export class SessionMiddleware implements NestMiddleware {
   constructor(private readonly sessions: SessionService) {}
 
   async use(request: AuthedRequest, _response: Response, next: NextFunction) {
-    const token = readCookie(request.headers.cookie, SESSION_COOKIE);
-    if (token) {
-      const found = await this.sessions.resolve(token).catch(() => null);
-      if (found) {
-        request.user = found.user;
-        request.sessionId = found.sessionId;
-      }
+    const cookie = request.headers.cookie;
+    const shop = readCookie(cookie, SESSION_COOKIES.shop);
+    const staff = readCookie(cookie, SESSION_COOKIES.staff);
+    const rider = readCookie(cookie, SESSION_COOKIES.rider);
+    const [a, b, c] = await Promise.all([
+      shop ? this.sessions.resolve(shop, "shop").catch(() => null) : null,
+      staff ? this.sessions.resolve(staff, "staff").catch(() => null) : null,
+      rider ? this.sessions.resolve(rider, "rider").catch(() => null) : null,
+    ]);
+    if (a) {
+      request.user = a.user;
+      request.sessionId = a.sessionId;
+    }
+    if (b) {
+      request.staff = b.user;
+      request.staffSessionId = b.sessionId;
+    }
+    if (c) {
+      request.rider = c.user;
+      request.riderSessionId = c.sessionId;
     }
     next();
   }
@@ -126,3 +154,13 @@ export class SignedInGuard implements CanActivate {
     return true;
   }
 }
+
+/** The signed-in staff member (admin app), or null. */
+export const CurrentStaff = createParamDecorator((_data: unknown, ctx: ExecutionContext): SessionUser | null => {
+  return ctx.switchToHttp().getRequest<AuthedRequest>().staff ?? null;
+});
+
+/** The signed-in rider (rider app), or null. */
+export const CurrentRider = createParamDecorator((_data: unknown, ctx: ExecutionContext): SessionUser | null => {
+  return ctx.switchToHttp().getRequest<AuthedRequest>().rider ?? null;
+});

@@ -22,6 +22,7 @@ export function AddressForm({
   onSave,
   onCancel,
   onDelete,
+  onSwitchToPickup,
 }: {
   initial?: Partial<NewAddress>;
   /** May be async (saving to the account); an error message it throws is shown in the dialog. */
@@ -29,6 +30,8 @@ export function AddressForm({
   onCancel: () => void;
   /** Editing a saved address: shows "Delete this address". */
   onDelete?: () => void | Promise<void>;
+  /** At checkout: "Switch to pickup" under the outside-the-delivery-area warning. */
+  onSwitchToPickup?: () => void;
 }) {
   const editing = Boolean(initial?.line1);
   const [busy, setBusy] = useState(false);
@@ -38,7 +41,9 @@ export function AddressForm({
   const [fullName, setFullName] = useState(initial?.fullName ?? "");
   const [phone, setPhone] = useState(initial?.phone ?? "");
   const [line1, setLine1] = useState(initial?.line1 ?? "");
-  const [city, setCity] = useState(initial?.city ?? "Abuja");
+  const [city, setCity] = useState(initial?.city ?? "Kaduna");
+  // Delivery is only within this city (Settings); others can be saved for pickup.
+  const [deliveryCity, setDeliveryCity] = useState("Kaduna");
   const [area, setArea] = useState(initial?.area ?? "");
   const [landmark, setLandmark] = useState(initial?.landmark ?? "");
   const [isDefault, setIsDefault] = useState(initial?.isDefault ?? false);
@@ -60,6 +65,10 @@ export function AddressForm({
       .areas()
       .then(setAreas)
       .catch(() => setAreas([]));
+    storeApi
+      .store()
+      .then((info) => setDeliveryCity(info.deliveryCity))
+      .catch(() => undefined);
     const previouslyFocused = document.activeElement as HTMLElement | null;
     dialogRef.current?.querySelector<HTMLElement>("button, input")?.focus();
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && cancelRef.current();
@@ -218,7 +227,7 @@ export function AddressForm({
                 setCity(event.target.value);
                 setArea("");
               }}
-              options={(areas.length ? areas.map((entry) => entry.city) : ["Abuja", "Kaduna"]).map((value) => ({
+              options={(areas.length ? areas.map((entry) => entry.city) : ["Kaduna", "Abuja"]).map((value) => ({
                 value,
                 label: value,
               }))}
@@ -235,6 +244,30 @@ export function AddressForm({
             checked={isDefault}
             onChange={(event) => setIsDefault(event.target.checked)}
           />
+          {city !== deliveryCity && (
+            <div className={cx(styles.notice, styles.noticeSpaced)} role="status">
+              <AlertCircle aria-hidden strokeWidth={2} />
+              <div>
+                <p className={styles.noticeTitle}>We do not deliver to {city} yet</p>
+                <p className={styles.noticeText}>
+                  You can save this address, but delivery is only within {deliveryCity} for now. You can still order
+                  and pick up from a Sidi &amp; Sons branch.
+                </p>
+                {onSwitchToPickup && (
+                  <button
+                    type="button"
+                    className={styles.noticeLink}
+                    onClick={() => {
+                      onSwitchToPickup();
+                      onCancel();
+                    }}
+                  >
+                    Switch to pickup
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {formError && (
             <p className={cx(styles.note, styles.noteError)} role="alert">
               <AlertCircle aria-hidden strokeWidth={2} />

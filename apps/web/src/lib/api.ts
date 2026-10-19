@@ -24,6 +24,7 @@ import type {
   SearchSuggestDto,
   ShopperDto,
   SignedInDto,
+  StoreInfoDto,
   AddressInput,
 } from "@sidi/shared";
 
@@ -119,6 +120,8 @@ export function createStoreApi(extraHeaders?: HeaderSource) {
     home: () => call<HomeFeedDto>("/home"),
     suggest: (q: string) => call<SearchSuggestDto>(`/search/suggest?q=${encodeURIComponent(q)}`),
     popularSearches: () => call<string[]>("/search/popular"),
+    /** Delivery fee rule, delivery city, hours and branches (admin Settings). */
+    store: () => call<StoreInfoDto>("/store"),
 
     // Signed-in shopper
     me: () => call<{ shopper: ShopperDto | null }>("/me"),

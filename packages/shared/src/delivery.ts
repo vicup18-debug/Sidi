@@ -1,22 +1,20 @@
 import type { Kobo } from "./money";
+import { DEFAULT_SETTINGS, type DeliveryFeeRule } from "./settings";
 
 export interface LatLng {
   latitude: number;
   longitude: number;
 }
 
+/** Orders further than this from the nearest branch are not offered delivery. */
+export const MAX_DELIVERY_KM = 25;
+
 /**
- * Delivery fee rule. PLACEHOLDER until Sidi and Sons confirms their pricing:
- * ₦600 base plus ₦150 per km, rounded to the nearest ₦100.
- * At 4.2km this gives ₦1,200, which matches the figure in the design.
+ * Straight-line distance times this gives a fair estimate of the distance by road,
+ * which is what the fee is charged on ("Distance is measured by road from the branch").
+ * Swap for a routing API (e.g. Google Distance Matrix) for exact road distances.
  */
-export const DELIVERY_PRICING = {
-  baseFee: 60_000,
-  perKm: 15_000,
-  roundTo: 10_000,
-  /** Orders further than this from the branch are not offered delivery. */
-  maxDistanceKm: 25,
-} as const;
+export const ROAD_FACTOR = 1.3;
 
 /** Estimated arrival window after packing, shown at checkout. */
 export const DELIVERY_ETA_MINUTES = { min: 45, max: 60 } as const;
@@ -36,11 +34,21 @@ export function roundKm(km: number): number {
   return Math.round(km * 10) / 10;
 }
 
-export function deliveryFeeForDistance(km: number): Kobo {
-  const raw = DELIVERY_PRICING.baseFee + DELIVERY_PRICING.perKm * roundKm(km);
-  return Math.round(raw / DELIVERY_PRICING.roundTo) * DELIVERY_PRICING.roundTo;
+/** Road distance estimate between two points, to one decimal. */
+export function roadKm(a: LatLng, b: LatLng): number {
+  return roundKm(distanceKm(a, b) * ROAD_FACTOR);
+}
+
+/**
+ * Settings > Delivery fee: base fee plus a rate per km, rounded, kept between the
+ * minimum and maximum. With the design's figures 4.2km is ₦1,200, 2km ₦700, 15km ₦3,000.
+ */
+export function deliveryFeeForDistance(km: number, rule: DeliveryFeeRule = DEFAULT_SETTINGS.deliveryFee): Kobo {
+  const raw = rule.baseFee + rule.perKm * roundKm(km);
+  const rounded = rule.roundTo > 0 ? Math.round(raw / rule.roundTo) * rule.roundTo : Math.round(raw);
+  return Math.min(Math.max(rounded, rule.minFee), rule.maxFee);
 }
 
 export function isDeliverable(km: number): boolean {
-  return km <= DELIVERY_PRICING.maxDistanceKm;
+  return km <= MAX_DELIVERY_KM;
 }
