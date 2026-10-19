@@ -2,6 +2,7 @@
 # Payment flow against the fake Paystack (test/fake-paystack.mjs) and a running, seeded API started with
 # PAYSTACK_SECRET_KEY=sk_test_fake PAYSTACK_BASE_URL=http://localhost:4010. Needs psql and DATABASE_URL.
 source "$(dirname "$0")/lib.sh"
+restock
 P="${FAKE_PAYSTACK_URL:-http://localhost:4010}"
 phone() { random_phone; }
 

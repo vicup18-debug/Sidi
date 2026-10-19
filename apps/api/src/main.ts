@@ -1,5 +1,7 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import { UPLOAD_DIR } from "./common/storage";
 import { AppModule } from "./app.module";
 
 async function bootstrap() {
@@ -9,13 +11,15 @@ async function bootstrap() {
     // No .env file: rely on the real environment (production, Docker).
   }
   // rawBody: the Paystack webhook signature is checked against the exact bytes sent.
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  // Product and category photos uploaded in the admin (see common/storage.ts).
+  app.useStaticAssets(UPLOAD_DIR, { prefix: "/uploads", maxAge: "30d", index: false, dotfiles: "deny" });
   app.setGlobalPrefix("api/v1");
-  const origins = (process.env.CORS_ORIGINS ?? "http://localhost:3000,http://localhost:3001")
+  const origins = (process.env.CORS_ORIGINS ?? "http://localhost:3000,http://localhost:3001,http://localhost:3002")
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
-  // Credentials: the storefront sends the sign-in cookie with its requests.
+  // Credentials: the storefront, admin and rider apps send their sign-in cookies with requests.
   app.enableCors({ origin: origins, credentials: true });
   // Behind a load balancer or proxy, trust it for the shopper's IP (used by rate limits).
   if (process.env.TRUST_PROXY)

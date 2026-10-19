@@ -8,6 +8,7 @@ import {
   PICKUP_READY_MINUTES,
   formatNaira,
   type PaymentMethod,
+  type QuoteDto,
   type SavedAddressDto,
   type ShopperDto,
 } from "@sidi/shared";
@@ -19,15 +20,34 @@ import { useQuote } from "@/lib/useQuote";
 import { OrderSummary } from "./OrderSummary";
 import styles from "./Checkout.module.css";
 
-const PAYMENT_METHODS: { value: PaymentMethod; title: string; description: string }[] = [
-  { value: "card", title: "Card", description: "Pay with your debit or credit card." },
+type MethodSwitch = keyof QuoteDto["paymentMethods"];
+
+const PAYMENT_METHODS: { value: PaymentMethod; setting: MethodSwitch; title: string; description: string }[] = [
+  { value: "card", setting: "card", title: "Card", description: "Pay with your debit or credit card." },
   {
     value: "bank_transfer",
+    setting: "bankTransfer",
     title: "Bank transfer",
     description: "Pay into a one-time account number. Confirmed automatically.",
   },
-  { value: "mobile_money", title: "Mobile money", description: "Pay from your mobile money wallet." },
+  {
+    value: "mobile_money",
+    setting: "mobileMoney",
+    title: "Mobile money",
+    description: "Pay from your mobile money wallet.",
+  },
 ];
+
+/** "Pay on delivery" appears only when every item in the cart allows it (and it's on in Settings). */
+function payOnDelivery(delivery: boolean) {
+  return {
+    value: "pay_on_delivery" as PaymentMethod,
+    title: delivery ? "Pay on delivery" : "Pay at pickup",
+    description: delivery
+      ? "Pay the rider by transfer, card or cash when your order arrives. Shown because every item in your cart allows it."
+      : "Pay by transfer, card or cash when you collect your order. Shown because every item in your cart allows it.",
+  };
+}
 
 function withoutId<T extends { id?: string }>({ id: _id, ...rest }: T): Omit<T, "id"> {
   return rest;
@@ -71,6 +91,21 @@ export function ReviewStep({
     return () => window.removeEventListener("pageshow", restored);
   }, []);
 
+  // Methods switched on in Settings; until the quote is in, show the usual three.
+  const methods = [
+    ...PAYMENT_METHODS.filter((method) => !quote || quote.paymentMethods[method.setting]),
+    ...(quote?.payOnDeliveryAvailable ? [payOnDelivery(delivery)] : []),
+  ];
+  const chosen = methods.some((method) => method.value === checkout.paymentMethod)
+    ? checkout.paymentMethod
+    : (methods[0]?.value ?? checkout.paymentMethod);
+  const payLater = chosen === "pay_on_delivery";
+
+  // The chosen method is no longer offered (cart changed, or switched off): fall back to the first.
+  useEffect(() => {
+    if (quote && chosen !== checkout.paymentMethod) checkout.update({ paymentMethod: chosen });
+  }, [quote, chosen, checkout]);
+
   if (!ready || missingStep || (pending && !submitting)) return null;
 
   const contactName = shopper?.fullName ?? address?.fullName ?? checkout.contact.fullName;
@@ -86,7 +121,7 @@ export function ReviewStep({
         lines: cart.lines.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
         // Only send a code the server accepted, so the order matches the total on screen.
         couponCode: quote?.coupon?.code,
-        paymentMethod: checkout.paymentMethod,
+        paymentMethod: chosen,
         note: delivery ? checkout.note.trim() || undefined : undefined,
         customer: { fullName: contactName, phone: contactPhone },
         ...(delivery && address
@@ -107,7 +142,7 @@ export function ReviewStep({
         router.push(`/checkout/callback?reference=${encodeURIComponent(order.paymentReference)}`);
         return;
       }
-      // Payments not switched on (no Paystack key): the order waits for payment.
+      // Pay on delivery (straight to the branch), or payments not switched on (the order waits for payment).
       cart.clear();
       checkout.reset();
       router.push(shopper ? `/order-confirmed?order=${order.orderNumber}` : `/checkout/done/${order.orderNumber}`);
@@ -176,12 +211,12 @@ export function ReviewStep({
             Payment method
           </h2>
           <div role="radiogroup" aria-labelledby="payment-heading" style={{ display: "contents" }}>
-            {PAYMENT_METHODS.map((method) => (
+            {methods.map((method) => (
               <OptionCard
                 key={method.value}
                 name="payment"
                 value={method.value}
-                checked={checkout.paymentMethod === method.value}
+                checked={chosen === method.value}
                 onChange={(value) => checkout.update({ paymentMethod: value as PaymentMethod })}
                 title={method.title}
                 description={method.description}
@@ -209,12 +244,20 @@ export function ReviewStep({
               </p>
             )}
             <Button fullWidth onClick={pay} disabled={submitting || loading || !quote || blocked}>
-              {submitting ? "Opening secure payment…" : `Pay ${formatNaira(total)}`}
+              {submitting
+                ? payLater
+                  ? "Placing your order…"
+                  : "Opening secure payment…"
+                : payLater
+                  ? "Place order"
+                  : `Pay ${formatNaira(total)}`}
             </Button>
           </>
         }
         footnote={
-          <p className={cx(styles.fine, styles.center)}>By paying, you agree to our Terms and Refund policy.</p>
+          <p className={cx(styles.fine, styles.center)}>
+            {payLater ? "By placing your order" : "By paying"}, you agree to our Terms and Refund policy.
+          </p>
         }
       />
     </>

@@ -64,17 +64,24 @@ export const users = pgTable("users", {
   notifyWhatsapp: boolean("notify_whatsapp").notNull().default(true),
   notifyEmail: boolean("notify_email").notNull().default(true),
   marketingOptIn: boolean("marketing_opt_in").notNull().default(false), // DESIGN: "Send me deals by SMS and WhatsApp"
+  lastActiveAt: timestamp("last_active_at", { withTimezone: true }), // DESIGN: admin Staff "Last active"
+  notificationsReadAt: timestamp("notifications_read_at", { withTimezone: true }), // DESIGN: admin "Mark all as read"
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
 
 // ========== SIGN-IN ==========
 
+/** DESIGN: shoppers, staff (admin app) and riders sign in separately, each with its own cookie. */
+export const sessionKindEnum = pgEnum("session_kind", ["shop", "staff", "rider"]);
+export type SessionKind = (typeof sessionKindEnum.enumValues)[number];
+
 /** Signed-in browsers. Only a SHA-256 of the cookie token is stored. */
 export const sessions = pgTable(
   "sessions",
   {
     id: id(),
+    kind: sessionKindEnum("kind").notNull().default("shop"),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -87,7 +94,7 @@ export const sessions = pgTable(
   (t) => [index("sessions_user_id_idx").on(t.userId)],
 );
 
-export const codePurposeEnum = pgEnum("code_purpose", ["sign_in", "sign_up", "change_phone"]);
+export const codePurposeEnum = pgEnum("code_purpose", ["sign_in", "sign_up", "change_phone", "rider_sign_in"]);
 
 /** One-time SMS codes ("Enter your code"). Only an HMAC of the code is stored. */
 export const verificationCodes = pgTable(
@@ -139,6 +146,20 @@ export const savedCards = pgTable(
   },
   (t) => [unique("saved_cards_user_signature_key").on(t.userId, t.signature)],
 );
+
+/** DESIGN: "Invite staff". They get an email link to set a password. Only a SHA-256 of the token is stored. */
+export const staffInvites = pgTable("staff_invites", {
+  id: id(),
+  fullName: varchar("full_name", { length: 150 }).notNull(),
+  email: varchar("email", { length: 150 }).notNull(),
+  role: roleEnum("role").notNull(),
+  branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
 
 /** Which branches a staff member works in. Replaces a single users.branch_id. */
 export const userBranchAssignments = pgTable(
@@ -195,7 +216,8 @@ export const addresses = pgTable(
 
 export const branches = pgTable("branches", {
   id: id(),
-  name: varchar("name", { length: 150 }).notNull(),
+  name: varchar("name", { length: 150 }).notNull(), // DESIGN: what staff call it in the admin ("Malali")
+  publicName: varchar("public_name", { length: 150 }), // DESIGN: shoppers' label ("[Branch name], Malali, Kaduna")
   address: varchar("address", { length: 255 }).notNull(),
   area: varchar("area", { length: 100 }), // DESIGN: "[Branch name], Wuse 2, Abuja"
   city: varchar("city", { length: 100 }).notNull(),
@@ -205,8 +227,22 @@ export const branches = pgTable("branches", {
   offersDelivery: boolean("offers_delivery").notNull().default(false), // the store deliveries leave from
   latitude: coordinate("latitude"),
   longitude: coordinate("longitude"),
+  phone: varchar("phone", { length: 20 }), // DESIGN: rider "Call the branch" / "Call your branch"
+  isOnline: boolean("is_online").notNull().default(true), // DESIGN: Settings > Branches "Online" (takes orders)
+  sortOrder: integer("sort_order").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: createdAt(),
+});
+
+/**
+ * DESIGN: admin Settings (delivery fee, area, hours, payments, refunds, alerts, customer messages).
+ * One row per settings group; the value's shape is StoreSettings in @sidi/shared.
+ */
+export const settings = pgTable("settings", {
+  key: varchar("key", { length: 60 }).primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: updatedAt(),
 });
 
 // ========== CATALOG ==========
@@ -249,6 +285,13 @@ export const products = pgTable(
     boxContents: jsonb("box_contents").$type<string[]>(),
     isPerishable: boolean("is_perishable").notNull().default(false), // DESIGN: which returns note to show
     dealRank: integer("deal_rank"), // DESIGN: order in Home's "Deals this week" row; null = not featured there
+    popularRank: integer("popular_rank"), // DESIGN: Edit product "Feature on Home: Popular this week"
+    allowPayOnDelivery: boolean("allow_pay_on_delivery").notNull().default(false), // DESIGN: Selling options
+    returnWindowHours: integer("return_window_hours"), // DESIGN: "Returns: 7 days" (168) / "24 hours"; null = no returns
+    syncedName: varchar("synced_name", { length: 200 }), // DESIGN: name as it comes from the stock system
+    shelfLocation: varchar("shelf_location", { length: 60 }), // DESIGN: picking list "Aisle 2", "Pharmacy shelf"
+    lastEditedBy: uuid("last_edited_by").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }), // DESIGN: "Delete product" (kept for past orders)
     isActive: boolean("is_active").notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -353,7 +396,7 @@ export const cartItems = pgTable(
 
 // ========== PROMOTIONS ==========
 
-export const discountTypeEnum = pgEnum("discount_type", ["percentage", "fixed_amount"]);
+export const discountTypeEnum = pgEnum("discount_type", ["percentage", "fixed_amount", "free_delivery"]);
 
 export const promotions = pgTable("promotions", {
   id: id(),
@@ -365,9 +408,17 @@ export const promotions = pgTable("promotions", {
   maxUses: integer("max_uses"),
   timesUsed: integer("times_used").notNull().default(0),
   firstOrderOnly: boolean("first_order_only").notNull().default(false), // DESIGN: "10% off your first order"
+  // DESIGN: Create promotion. "subtotal" | "delivery_fee" | "categories" (categoryIds).
+  appliesTo: varchar("applies_to", { length: 20 }).notNull().default("subtotal"),
+  categoryIds: jsonb("category_ids").$type<string[]>(),
+  usesPerCustomer: integer("uses_per_customer"), // DESIGN: "Uses per customer"; null = no limit
+  branchIds: jsonb("branch_ids").$type<string[]>(), // DESIGN: "Branches"; null = all branches
+  showOnHome: boolean("show_on_home").notNull().default(false), // DESIGN: "Coupons for you" on Home
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   startsAt: timestamp("starts_at", { withTimezone: true }),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 // ========== ORDERS ==========
@@ -375,6 +426,7 @@ export const promotions = pgTable("promotions", {
 export const fulfillmentTypeEnum = pgEnum("fulfillment_type", ["delivery", "pickup"]);
 export const orderStatusEnum = pgEnum("order_status", [
   "pending_payment",
+  "confirmed", // DESIGN: pay on delivery: accepted, paid to the rider at the door
   "paid",
   "packed",
   "ready_for_pickup", // DESIGN: pickup tracker "Ready for pickup"
@@ -383,7 +435,7 @@ export const orderStatusEnum = pgEnum("order_status", [
   "cancelled",
   "failed",
 ]);
-export const paymentMethodEnum = pgEnum("payment_method", ["card", "bank_transfer", "mobile_money"]);
+export const paymentMethodEnum = pgEnum("payment_method", ["card", "bank_transfer", "mobile_money", "pay_on_delivery"]);
 
 export const orders = pgTable(
   "orders",
@@ -409,6 +461,16 @@ export const orders = pgTable(
     totalAmount: money("total_amount").notNull(),
     promotionId: uuid("promotion_id").references(() => promotions.id),
     status: orderStatusEnum("status").notNull().default("pending_payment"),
+    placedAfterHours: boolean("placed_after_hours").notNull().default(false), // DESIGN: "We are closed for today"
+    pickingStartedAt: timestamp("picking_started_at", { withTimezone: true }), // DESIGN: "Being prepared"
+    pickingStartedBy: uuid("picking_started_by").references(() => users.id, { onDelete: "set null" }),
+    // DESIGN: picking refunds (lighter weighed items, unavailable items), sent when the order is packed
+    refundDue: money("refund_due").notNull().default("0"),
+    refundedAmount: money("refunded_amount").notNull().default("0"),
+    refundStatus: varchar("refund_status", { length: 20 }), // pending_approval, sent, failed
+    cancelReason: varchar("cancel_reason", { length: 60 }), // DESIGN: Cancel order "Reason"
+    cancelNote: varchar("cancel_note", { length: 255 }), // DESIGN: "Note to the customer (optional)"
+    waitAlertedAt: timestamp("wait_alerted_at", { withTimezone: true }), // DESIGN: "SS-1035 has waited 32 minutes"
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -428,6 +490,10 @@ export const orderItems = pgTable("order_items", {
   quantity: integer("quantity").notNull(),
   unitPrice: money("unit_price").notNull(),
   lineTotal: money("line_total").notNull(),
+  pickedAt: timestamp("picked_at", { withTimezone: true }), // DESIGN: "Items to pick" checkbox
+  actualWeightKg: numeric("actual_weight_kg", { precision: 7, scale: 3 }), // DESIGN: weighed at packing ("0.92 kg")
+  unavailable: boolean("unavailable").notNull().default(false), // DESIGN: "Mark unavailable"
+  finalLineTotal: money("final_line_total"), // DESIGN: after weighing / unavailable; null = as ordered
 });
 
 // ========== PAYMENTS ==========
@@ -469,20 +535,34 @@ export const orderStatusEvents = pgTable(
 
 // ========== DELIVERY / RIDERS ==========
 
+export const riderKindEnum = pgEnum("rider_kind", ["in_house", "third_party"]); // DESIGN: Add rider "Rider type"
+
 export const riders = pgTable("riders", {
   id: id(),
+  // In-house riders sign in to the rider app; third-party riders only get SMS, so have no account.
   userId: uuid("user_id")
-    .notNull()
     .unique()
     .references(() => users.id, { onDelete: "cascade" }),
-  branchId: uuid("branch_id").references(() => branches.id),
+  kind: riderKindEnum("kind").notNull().default("in_house"),
+  fullName: varchar("full_name", { length: 150 }).notNull().default(""),
+  branchId: uuid("branch_id").references(() => branches.id), // DESIGN: "Usually works near"
+  areaBranchIds: jsonb("area_branch_ids").$type<string[]>(), // DESIGN: rider Account "Usual area: Malali and Ungwan Rimi"
   phone: varchar("phone", { length: 20 }).notNull(),
-  isAvailable: boolean("is_available").notNull().default(true),
+  vehicle: varchar("vehicle", { length: 30 }).notNull().default("motorbike"),
+  feePerDelivery: money("fee_per_delivery"), // DESIGN: third-party "Usual fee per delivery"
+  idNumber: varchar("id_number", { length: 40 }), // DESIGN: "NIN or driver's licence number"
+  isAvailable: boolean("is_available").notNull().default(true), // DESIGN: "Can be offered orders now"
+  onDuty: boolean("on_duty").notNull().default(false), // DESIGN: rider app "On duty" switch
+  onDutySince: timestamp("on_duty_since", { withTimezone: true }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const deliveryStatusEnum = pgEnum("delivery_status", [
   "unassigned",
   "assigned",
+  "accepted", // DESIGN: rider "Got it, heading to Malali"
+  "at_branch", // DESIGN: rider "I'm at Malali branch"
   "picked_up",
   "en_route",
   "delivered",
@@ -497,8 +577,33 @@ export const deliveries = pgTable("deliveries", {
     .references(() => orders.id, { onDelete: "cascade" }),
   riderId: uuid("rider_id").references(() => riders.id),
   status: deliveryStatusEnum("status").notNull().default("unassigned"),
+  assignedAt: timestamp("assigned_at", { withTimezone: true }),
+  assignedBy: uuid("assigned_by").references(() => users.id, { onDelete: "set null" }),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  arrivedAtBranchAt: timestamp("arrived_at_branch_at", { withTimezone: true }),
   pickedUpAt: timestamp("picked_up_at", { withTimezone: true }),
   deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  bags: integer("bags"), // DESIGN: "Bag 1 of 2", "2 bags, 5 items"
+  thirdPartyFee: money("third_party_fee"), // DESIGN: "Fee agreed for this delivery"
+  // DESIGN: Confirm delivered (pay on delivery): how they paid and who took it
+  collectedMethod: varchar("collected_method", { length: 20 }), // transfer, card, cash
+  collectedAmount: money("collected_amount"),
+  handedTo: varchar("handed_to", { length: 20 }), // customer, someone_else
+  failureReason: varchar("failure_reason", { length: 40 }), // DESIGN: "Can't deliver?" reasons
+  failureNote: varchar("failure_note", { length: 255 }),
+  failedAt: timestamp("failed_at", { withTimezone: true }),
+  cashHandInId: uuid("cash_hand_in_id"),
+  createdAt: createdAt(),
+});
+
+/** DESIGN: "Hand in ₦12,300 cash" / rider Account "Cash hand-ins". The manager confirms each one. */
+export const cashHandIns = pgTable("cash_hand_ins", {
+  id: id(),
+  riderId: uuid("rider_id")
+    .notNull()
+    .references(() => riders.id, { onDelete: "cascade" }),
+  amount: money("amount").notNull(),
+  confirmedBy: uuid("confirmed_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 
@@ -516,6 +621,39 @@ export const notifications = pgTable("notifications", {
   attempts: integer("attempts").notNull().default(0),
   lastError: varchar("last_error", { length: 255 }),
   sentAt: timestamp("sent_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/**
+ * DESIGN: the admin bell (Notifications panel) and the "New order" pop-up. Staff see
+ * the ones for their branch; head office sees all. Read state is users.notifications_read_at.
+ */
+export const staffAlerts = pgTable(
+  "staff_alerts",
+  {
+    id: id(),
+    kind: varchar("kind", { length: 20 }).notNull(), // order, stock, rider
+    type: varchar("type", { length: 40 }).notNull(), // new_order, order_waiting, rider_waiting, out_of_stock, low_stock, delivered, delivery_problem
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "cascade" }), // null = all branches
+    orderId: uuid("order_id").references(() => orders.id, { onDelete: "cascade" }),
+    productVariantId: uuid("product_variant_id").references(() => productVariants.id, { onDelete: "cascade" }),
+    title: varchar("title", { length: 150 }).notNull(),
+    detail: varchar("detail", { length: 200 }),
+    openedAt: timestamp("opened_at", { withTimezone: true }), // new order pop-up: "stays until someone opens it"
+    createdAt: createdAt(),
+  },
+  (t) => [index("staff_alerts_created_at_idx").on(t.createdAt)],
+);
+
+/** DESIGN: Inventory "Sync activity" and "Products not matched". One row per sync with the stock system. */
+export const stockSyncRuns = pgTable("stock_sync_runs", {
+  id: id(),
+  source: varchar("source", { length: 30 }).notNull(), // "feed", "upload", "manual"
+  productsSynced: integer("products_synced").notNull().default(0),
+  newProducts: integer("new_products").notNull().default(0),
+  unmatched: jsonb("unmatched").$type<{ sku: string; name: string }[]>(),
+  error: varchar("error", { length: 255 }),
+  triggeredBy: uuid("triggered_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 

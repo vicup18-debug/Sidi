@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "5.2.8",
+    "@fontsource-variable/plus-jakarta-sans": "5.2.8",
     "@sidi/shared": "workspace:*",
     "@sidi/ui": "workspace:*",
     "lucide-react": "0.544.0",

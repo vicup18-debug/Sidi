@@ -183,6 +183,55 @@
 .noteError svg {
   color: var(--color-text-error);
 }
+/* "We are closed for today" and "We do not deliver to Abuja yet" (warning notices). */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: 14px var(--space-4);
+  border-radius: 12px;
+  background: var(--color-bg-warning-subtle);
+}
+.notice > svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--color-text-warning);
+}
+.notice > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* "We are closed for today" sits a little wider than the address-form warning. */
+.noticeWide {
+  padding: 14px 18px;
+}
+.noticeSpaced > div {
+  gap: 6px;
+}
+.noticeTitle {
+  font: 600 16px/24px var(--font-body);
+  color: var(--color-text-primary);
+}
+.noticeText {
+  font: 400 14px/20px var(--font-body);
+  color: var(--color-text-secondary);
+}
+.noticeLink {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 600 14px/20px var(--font-body);
+  color: var(--color-text-brand);
+  cursor: pointer;
+}
+.noticeLink:hover {
+  text-decoration: underline;
+}
 .couponApplied {
   display: flex;
   align-items: center;

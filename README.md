@@ -1,10 +1,12 @@
 # Sidi and Sons Supermarket
 
-Online grocery platform for Sidi and Sons: a shopper storefront, a backend API and a shared design system, built from the Figma file (Soma concept > Sidi & Sons). Built by Soma Concepts Global Digital Solutions Limited.
+Online grocery platform for Sidi and Sons: a shopper storefront, an admin for staff, a rider app, a backend API and a shared design system, built from the Figma file (Soma concept > Sidi & Sons). Built by Soma Concepts Global Digital Solutions Limited.
 
 | Package           | What it is                                                                                                           |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | Shopper storefront, Next.js 15 (App Router): all 30 screens in `docs/design/README.md`.                              |
+| `apps/web`        | Shopper storefront, Next.js 15 (App Router): all 32 shopper screens in `docs/design/README.md`.                      |
+| `apps/admin`      | Admin for staff (port 3001): orders, riders, products, stock, promotions, customers, reports, settings.              |
+| `apps/rider`      | Rider app for in-house riders (port 3002): a phone web app they add to their home screen.                            |
 | `apps/api`        | REST API, NestJS 11 + Drizzle ORM + PostgreSQL: sign-in, catalogue, checkout, payments, orders, account (`/api/v1`). |
 | `packages/ui`     | Design system: tokens and React components from the Figma file (buttons, fields, product card, …).                   |
 | `packages/shared` | Types and money/pricing/delivery logic used by both the storefront and the API, with unit tests.                     |
@@ -18,9 +20,11 @@ pnpm install
 pnpm db:up                                   # Postgres in Docker (skip if you run Postgres yourself)
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
+cp apps/admin/.env.example apps/admin/.env.local
+cp apps/rider/.env.example apps/rider/.env.local
 pnpm --filter @sidi/shared build
 pnpm db:migrate && pnpm db:seed              # schema + the catalogue from the design
-pnpm dev                                     # web on :3000, admin on :3001, API on :4000
+pnpm dev                                     # web :3000, admin :3001, rider app :3002, API :4000
 ```
 
 Open http://localhost:3000. The seed creates the design's demo shopper, Ada Okafor, with two saved addresses, seven saved items, a saved Visa card, order SS-1043 being prepared, SS-1042 on its way with rider Musa, and delivered orders.
@@ -34,8 +38,8 @@ Shoppers sign in with their phone number and a 6-digit SMS code, or with email a
 - **Real messages:** `TERMII_API_KEY` and `TERMII_SENDER_ID` (SMS and WhatsApp, [Termii](https://termii.com)); `RESEND_API_KEY` and `EMAIL_FROM` ([Resend](https://resend.com)).
 - **Google:** create an OAuth web client in Google Cloud Console (authorised JavaScript origin: the storefront address) and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Until then the button says Google sign-in isn't set up.
 - **Production:** set `AUTH_SECRET` to a long random string, and `COOKIE_DOMAIN` (for example `.sidiandsons.com`) so the storefront and API share the sign-in cookie.
-- **Staff:** set `SEED_STAFF_EMAIL` and `SEED_STAFF_PASSWORD` before `pnpm db:seed` to create a store manager, who can move orders along (packed, dispatched to a rider, ready for pickup, delivered, cancelled) with `POST /api/v1/staff/orders/SS-1042/status` or from the admin app.
-- **Admin app** (http://localhost:3001, `apps/admin`): orders, stock, catalogue and promotions. Not designed in Figma yet. Its API (`/api/v1/admin/*`) is open in development; in production it stays locked until `ADMIN_API_KEY` is set. Status changes there follow the same order rules as staff (tracker history, rider, refund and restock on cancel, shopper messages), and only Paystack can mark an order paid.
+- **Admin** (http://localhost:3001): staff sign in with their work email and password. Development seed: `grace@sidiandsons.ng` (General Manager) and the branch managers `aisha@`, `yakubu@` and `ngozi@sidiandsons.ng`, all with password `SidiStaff2026!`. Branch managers only see their own branch. For production, set `SEED_STAFF_EMAIL` and `SEED_STAFF_PASSWORD` before `pnpm db:seed` to create the first General Manager, who invites everyone else from Settings → Branches and staff (the invite email links to `ADMIN_URL/accept-invite`). Every order status change follows the same rules (tracker history, rider, refund and restock on cancel, shopper messages), and only Paystack can mark an online order paid.
+- **Rider app** (http://localhost:3002): in-house riders sign in with the phone number the branch registered (Admin → Riders → Add rider) and a 6-digit SMS code; signing in puts them on duty. Development seed: Musa Ibrahim, `0803 552 1180` (the code shows on screen with `AUTH_EXPOSE_CODES`). On a phone, open the address in Chrome or Safari and choose "Add to home screen". Set `HEAD_OFFICE_PHONE` in `apps/api/.env` for "Call head office".
 
 ## Payments (Paystack)
 
@@ -58,7 +62,7 @@ Without a key, orders are saved as awaiting payment and checkout skips the payme
 ```bash
 pnpm build && pnpm typecheck     # everything compiles
 pnpm test                        # shared pricing tests (figures from the Figma checkout)
-pnpm test:e2e                    # API, payment, screen and admin tests (136 checks); needs the seeded API running against the fake Paystack (see CI)
+pnpm test:e2e                    # API, payment, screen, admin and rider tests; needs the seeded API running against the fake Paystack (see CI)
 pnpm format:check
 ```
 

@@ -32,6 +32,7 @@ import {
   type Role,
 } from "../src/db/schema";
 import { loadEnv } from "./env";
+import { seedDemo, seedPromotions, seedRiders, seedStaff } from "./seed-demo";
 
 loadEnv();
 
@@ -390,7 +391,7 @@ const PRODUCTS: SeedProduct[] = [
         unit: "Waterproof, with bracket",
         price: 9200,
         was: 11500,
-        sku: "SS-LED-FLOODLIGHT-50W-WW",
+        sku: "40211-WW",
       },
       {
         option: "Cool white",
@@ -398,7 +399,7 @@ const PRODUCTS: SeedProduct[] = [
         price: 9200,
         was: 11500,
         isDefault: true,
-        sku: "SS-LED-FLOODLIGHT-50W",
+        sku: "40211",
       },
     ],
   },
@@ -535,7 +536,7 @@ const PRODUCTS: SeedProduct[] = [
         unit: "Approx. 500g, priced by weight",
         price: 4300,
         was: 4750,
-        sku: "SS-FRESH-BEEF-CUTS-500G",
+        sku: "10334-500",
       },
       {
         option: "1kg",
@@ -543,9 +544,9 @@ const PRODUCTS: SeedProduct[] = [
         price: 8550,
         was: 9500,
         isDefault: true,
-        sku: "SS-FRESH-BEEF-CUTS",
+        sku: "10334",
       },
-      { option: "2kg", unit: "Approx. 2kg, priced by weight", price: 16900, was: 19000, sku: "SS-FRESH-BEEF-CUTS-2KG" },
+      { option: "2kg", unit: "Approx. 2kg, priced by weight", price: 16900, was: 19000, sku: "10334-2K" },
     ],
   },
   {
@@ -633,71 +634,116 @@ const PRODUCTS: SeedProduct[] = [
 
 // ---------- Branches ----------
 
-// PLACEHOLDER branches. The delivery store sits 4.2km from the demo "Home" address
-// (the design's ₦1,200 delivery fee); the pickup branches are 1.2, 4.8 and 9.6km away
-// as on the "Checkout 1: Pickup" frame.
+// From the admin Settings > Branches and staff frame: three Kaduna branches that deliver and
+// pick up, and an Abuja branch for pickup only. Shoppers see "[Branch name], Malali, Kaduna"
+// until the client confirms the store names. Coordinates are PLACEHOLDERS near each area.
 const BRANCHES = [
   {
-    key: "abuja",
-    name: "Sidi and Sons, Abuja",
-    area: null,
-    address: "[Store address], Garki",
-    city: "Abuja",
-    latitude: "9.041800",
-    longitude: "7.488000",
-    closesAt: "20:00",
-    offersPickup: false,
+    key: "malali",
+    name: "Malali",
+    publicName: "[Branch name]",
+    area: "Malali",
+    address: "[Branch address], Malali",
+    city: "Kaduna",
+    latitude: "10.545000",
+    longitude: "7.430000",
+    offersPickup: true,
     offersDelivery: true,
+    sortOrder: 1,
   },
   {
-    key: "wuse-2",
+    key: "barnawa",
+    name: "Barnawa",
+    publicName: "[Branch name]",
+    area: "Barnawa",
+    address: "[Branch address], Barnawa",
+    city: "Kaduna",
+    latitude: "10.480000",
+    longitude: "7.440000",
+    offersPickup: true,
+    offersDelivery: true,
+    sortOrder: 2,
+  },
+  {
+    key: "ungwan-rimi",
+    name: "Ungwan Rimi",
+    publicName: "[Branch name]",
+    area: "Ungwan Rimi",
+    address: "[Branch address], Ungwan Rimi",
+    city: "Kaduna",
+    latitude: "10.540000",
+    longitude: "7.460000",
+    offersPickup: true,
+    offersDelivery: true,
+    sortOrder: 3,
+  },
+  {
+    key: "abuja",
     name: "[Branch name]",
+    publicName: null,
     area: "Wuse 2",
     address: "[Branch address], Wuse 2",
     city: "Abuja",
     latitude: "9.079000",
     longitude: "7.490929",
-    closesAt: "20:00",
     offersPickup: true,
     offersDelivery: false,
-  },
-  {
-    key: "garki",
-    name: "[Branch name]",
-    area: "Garki",
-    address: "[Branch address], Garki",
-    city: "Abuja",
-    latitude: "9.036488",
-    longitude: "7.487590",
-    closesAt: "20:00",
-    offersPickup: true,
-    offersDelivery: false,
-  },
-  {
-    key: "gwarinpa",
-    name: "[Branch name]",
-    area: "Gwarinpa",
-    address: "[Branch address], Gwarinpa",
-    city: "Abuja",
-    latitude: "9.145132",
-    longitude: "7.423791",
-    closesAt: "21:00",
-    offersPickup: true,
-    offersDelivery: false,
-  },
-  {
-    key: "kaduna",
-    name: "Sidi and Sons, Kaduna (head office)",
-    area: null,
-    address: "[Head office address]",
-    city: "Kaduna",
-    latitude: "10.515000",
-    longitude: "7.435000",
-    closesAt: "20:00",
-    offersPickup: true,
-    offersDelivery: true,
+    sortOrder: 4,
   },
 ];
+
+/** Branches from the earlier (Abuja) design, switched off so old orders still have their branch. */
+const RETIRED_BRANCHES = [
+  { name: "Sidi and Sons, Abuja", area: null },
+  { name: "[Branch name]", area: "Garki" },
+  { name: "[Branch name]", area: "Gwarinpa" },
+  { name: "Sidi and Sons, Kaduna (head office)", area: null },
+];
+
+/**
+ * Per-product data from the admin frames: the stock system's SKU, pay on delivery,
+ * where it sits in the store, its name in the stock system, and stock per branch
+ * (Malali, Barnawa, Ungwan Rimi) with the "Alert at" level. Others get 50 of everything.
+ */
+const PRODUCT_EXTRAS: Record<
+  string,
+  { sku: string; pod?: boolean; shelf: string; syncedName?: string; stock?: [number, number, number]; alertAt?: number }
+> = {
+  "green-apples": { sku: "10087", pod: true, shelf: "Aisle 2", stock: [6, 3, 0], alertAt: 10 },
+  "vitamin-d3-supplement": { sku: "70455", pod: true, shelf: "Pharmacy shelf", stock: [30, 11, 0], alertAt: 5 },
+  "ground-spice-mix": { sku: "20961", shelf: "Aisle 6", stock: [0, 0, 0], alertAt: 10 },
+  "household-bleach": { sku: "61102", pod: true, shelf: "Aisle 11", stock: [30, 30, 28] },
+  "mixed-vegetables": { sku: "10140", pod: true, shelf: "Aisle 1" },
+  "led-floodlight-50w": {
+    sku: "40211",
+    pod: true,
+    shelf: "Aisle 14",
+    syncedName: "FLOODLIGHT LED 50W OUTDR",
+    stock: [24, 8, 0],
+    alertAt: 5,
+  },
+  "school-backpack": { sku: "83017", shelf: "Aisle 16", stock: [0, 0, 22] },
+  "trail-mix": { sku: "20414", shelf: "Aisle 5", stock: [7, 19, 12], alertAt: 8 },
+  "vegetable-tray": { sku: "10152", shelf: "Aisle 1" },
+  "baby-bath-cup": { sku: "75021", shelf: "Aisle 13" },
+  "dining-chair": { sku: "52230", shelf: "Furniture" },
+  "ceramic-mug": { sku: "52018", pod: true, shelf: "Aisle 9", stock: [50, 50, 46] },
+  "fresh-beef-cuts": { sku: "10334", shelf: "Butchery", stock: [8, 6, 4], alertAt: 2 },
+  "badminton-racket": { sku: "91044", shelf: "Aisle 17" },
+  "usb-card-reader": { sku: "42710", pod: true, shelf: "Aisle 14" },
+  "fresh-orange-juice": { sku: "30120", shelf: "Chiller 2", stock: [14, 4, 22], alertAt: 10 },
+  "leafy-greens-bundle": { sku: "10161", shelf: "Aisle 1" },
+  "fruit-selection": { sku: "10093", shelf: "Aisle 2" },
+};
+
+/** SKUs used before the stock system's codes: renamed in place so re-seeding keeps the same variants. */
+const OLD_SKUS: Record<string, string> = {
+  "SS-LED-FLOODLIGHT-50W-WW": "40211-WW",
+  "SS-LED-FLOODLIGHT-50W": "40211",
+  "SS-FRESH-BEEF-CUTS-500G": "10334-500",
+  "SS-FRESH-BEEF-CUTS": "10334",
+  "SS-FRESH-BEEF-CUTS-2KG": "10334-2K",
+};
 
 // Starting permission matrix. Align with docs/Roles-and-Permissions-Spec when the admin panel is built.
 const PERMISSIONS: Record<Exclude<Role, "customer">, string[]> = {
@@ -741,17 +787,20 @@ const PERMISSIONS: Record<Exclude<Role, "customer">, string[]> = {
 
 const POPULAR_SEARCHES = ["Rice", "Cooking oil", "Detergent", "Bottled water", "Tomatoes"];
 
-const DEMO_PHONE = "+2348031234567";
-/** Development-only password for the demo shopper (sign in with ada.okafor@gmail.com). */
-export const DEMO_PASSWORD = "SidiDemo2026!";
-
 async function seed(db: Database) {
+  for (const old of RETIRED_BRANCHES) {
+    await db
+      .update(branches)
+      .set({ isActive: false, isOnline: false, offersDelivery: false, offersPickup: false })
+      .where(and(eq(branches.name, old.name), old.area ? eq(branches.area, old.area) : isNull(branches.area)));
+  }
   const branchIds = new Map<string, string>();
   for (const { key, ...branch } of BRANCHES) {
     const [existing] = await db
       .select()
       .from(branches)
       .where(and(eq(branches.name, branch.name), branch.area ? eq(branches.area, branch.area) : isNull(branches.area)));
+    Object.assign(branch, { isActive: true, isOnline: true });
     const [saved] = existing
       ? await db.update(branches).set(branch).where(eq(branches.id, existing.id)).returning()
       : await db.insert(branches).values(branch).returning();
@@ -827,6 +876,11 @@ async function seed(db: Database) {
       popularity: product.popularity,
       dealRank: product.dealRank ?? null,
       optionLabel: product.optionLabel ?? null,
+      allowPayOnDelivery: Boolean(PRODUCT_EXTRAS[product.slug]?.pod),
+      // "Returns: 7 days" / fresh food "Returns: 24 hours"
+      returnWindowHours: product.perishable ? 24 : 168,
+      shelfLocation: PRODUCT_EXTRAS[product.slug]?.shelf ?? null,
+      syncedName: PRODUCT_EXTRAS[product.slug]?.syncedName ?? product.name.toUpperCase(),
       keyFeatures: product.features,
       boxLabel: product.boxLabel,
       boxContents: product.box,
@@ -849,10 +903,21 @@ async function seed(db: Database) {
         price: product.price,
         was: product.was,
         isDefault: true,
-        sku: `SS-${product.slug.toUpperCase()}`.slice(0, 60),
+        sku: PRODUCT_EXTRAS[product.slug]?.sku ?? `SS-${product.slug.toUpperCase()}`.slice(0, 60),
       },
     ];
     for (const [position, variant] of variants.entries()) {
+      // Earlier seeds used made-up SKUs; rename them so the variant (and its orders) carries on.
+      const previous =
+        Object.entries(OLD_SKUS).find(([, next]) => next === variant.sku)?.[0] ??
+        `SS-${product.slug.toUpperCase()}`.slice(0, 60);
+      if (previous !== variant.sku) {
+        const [clash] = await db
+          .select({ id: productVariants.id })
+          .from(productVariants)
+          .where(eq(productVariants.sku, variant.sku));
+        if (!clash) await db.update(productVariants).set({ sku: variant.sku }).where(eq(productVariants.sku, previous));
+      }
       const row = {
         productId: saved!.id,
         position,
@@ -871,30 +936,24 @@ async function seed(db: Database) {
       if (variant.isDefault) variantIds.set(product.slug, savedVariant!.id);
       variantIds.set(`${product.slug}:${variant.option ?? ""}`, savedVariant!.id);
 
-      for (const branchId of branchIds.values()) {
-        const quantityAvailable = product.outOfStock ? 0 : 50;
+      const extras = PRODUCT_EXTRAS[product.slug];
+      for (const [key, branchId] of branchIds) {
+        const index = ["malali", "barnawa", "ungwan-rimi"].indexOf(key);
+        // Stock per branch as on the Inventory frame (the default variant; other options get the same).
+        const quantityAvailable = product.outOfStock ? 0 : extras?.stock && index >= 0 ? extras.stock[index]! : 50;
+        const lowStockThreshold = extras?.alertAt ?? 10;
         await db
           .insert(inventory)
-          .values({ branchId, productVariantId: savedVariant!.id, quantityAvailable })
+          .values({ branchId, productVariantId: savedVariant!.id, quantityAvailable, lowStockThreshold })
           .onConflictDoUpdate({
             target: [inventory.branchId, inventory.productVariantId],
-            set: { quantityAvailable },
+            set: { quantityAvailable, lowStockThreshold },
           });
       }
     }
   }
 
-  await db
-    .insert(promotions)
-    .values({
-      code: "SIDI10",
-      description: "10% off your first order above ₦10,000",
-      discountType: "percentage",
-      discountValue: "10",
-      minOrderValue: "10000",
-      firstOrderOnly: true,
-    })
-    .onConflictDoNothing({ target: promotions.code });
+  await seedPromotions(db, categoryIds);
 
   const permissionRows = Object.entries(PERMISSIONS).flatMap(([role, permissions]) =>
     permissions.map((permission) => ({ role: role as Role, permission })),
@@ -908,399 +967,14 @@ async function seed(db: Database) {
       .onConflictDoUpdate({ target: popularSearches.term, set: { sortOrder } });
   }
 
-  const riderId = await seedRider(db, branchIds.get("abuja")!);
-  await seedStaff(db);
+  await seedStaff(db, branchIds);
+  await seedRiders(db, branchIds);
   if (process.env.NODE_ENV !== "production") {
-    await seedDemoShopper(db, branchIds, variantIds, riderId);
+    await seedDemo(db, branchIds, variantIds);
   }
-  // Order numbers continue after the demo orders (up to SS-1043).
-  await db.execute(sql`SELECT setval('order_number_seq', GREATEST(1043, (SELECT last_value FROM order_number_seq)))`);
   console.log(
     `Seeded ${BRANCHES.length} branches, ${CATEGORIES.length} categories with subcategories, ${PRODUCTS.length} products.`,
   );
-}
-
-/** "Musa is delivering your order" on the tracking frame. PLACEHOLDER rider. */
-async function seedRider(db: Database, branchId: string): Promise<string> {
-  const phone = "+2348055550100";
-  const [user] = await db
-    .insert(users)
-    .values({ phone, fullName: "Musa Ibrahim", role: "rider", phoneVerifiedAt: new Date() })
-    .onConflictDoUpdate({ target: users.phone, set: { fullName: "Musa Ibrahim", role: "rider" } })
-    .returning();
-  const [rider] = await db
-    .insert(riders)
-    .values({ userId: user!.id, branchId, phone })
-    .onConflictDoUpdate({ target: riders.userId, set: { branchId, phone } })
-    .returning();
-  return rider!.id;
-}
-
-/** A store manager for moving orders through packing and dispatch, only when a password is provided. */
-async function seedStaff(db: Database) {
-  const password = process.env.SEED_STAFF_PASSWORD?.trim();
-  if (!password) return;
-  const email = process.env.SEED_STAFF_EMAIL?.trim() || "manager@sidiandsons.example";
-  const passwordHash = await hashPassword(password);
-  await db
-    .insert(users)
-    .values({ email, fullName: "Store manager", role: "store_admin", passwordHash })
-    .onConflictDoUpdate({ target: users.email, set: { role: "store_admin", passwordHash } });
-  console.log(`Staff user ${email} ready.`);
-}
-
-const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
-
-/**
- * "Ada Okafor" from the design: two saved addresses, seven saved items, a saved Visa card,
- * order SS-1043 being prepared, SS-1042 on the way with Musa, and delivered orders.
- */
-async function seedDemoShopper(
-  db: Database,
-  branchIds: Map<string, string>,
-  variantIds: Map<string, string>,
-  riderId: string,
-) {
-  const passwordHash = await hashPassword(DEMO_PASSWORD);
-  const profile = {
-    fullName: "Ada Okafor",
-    email: "ada.okafor@gmail.com",
-    passwordHash,
-    phoneVerifiedAt: new Date("2026-08-01T09:00:00Z"),
-  };
-  const [ada] = await db
-    .insert(users)
-    .values({ phone: DEMO_PHONE, ...profile })
-    .onConflictDoUpdate({ target: users.phone, set: profile })
-    .returning();
-  const userId = ada!.id;
-
-  const existing = await db.select({ id: addresses.id }).from(addresses).where(eq(addresses.userId, userId));
-  if (existing.length === 0) {
-    await db.insert(addresses).values([
-      {
-        userId,
-        label: "Home",
-        fullName: "Ada Okafor",
-        phone: DEMO_PHONE,
-        line1: "14 Aminu Kano Crescent",
-        area: "Wuse 2",
-        city: "Abuja",
-        state: "FCT",
-        landmark: "Opposite Banex Plaza",
-        latitude: "9.079000",
-        longitude: "7.480000",
-        isDefault: true,
-      },
-      {
-        userId,
-        label: "Work",
-        name: "Office",
-        fullName: "Ada Okafor",
-        phone: DEMO_PHONE,
-        line1: "Plot 5, Ahmadu Bello Way",
-        area: "Central Area",
-        city: "Abuja",
-        state: "FCT",
-        latitude: "9.056000",
-        longitude: "7.492000",
-      },
-    ]);
-  }
-  const [home] = await db
-    .select()
-    .from(addresses)
-    .where(and(eq(addresses.userId, userId), eq(addresses.label, "Home")));
-
-  // Saved items from the "Saved items" frame.
-  const savedSlugs = [
-    "led-floodlight-50w",
-    "fresh-orange-juice",
-    "ground-spice-mix",
-    "badminton-racket",
-    "usb-card-reader",
-    "trail-mix",
-    "vitamin-d3-supplement",
-  ];
-  const savedProducts = await db
-    .select({ id: products.id, slug: products.slug })
-    .from(products)
-    .where(inArray(products.slug, savedSlugs));
-  for (const [index, slug] of savedSlugs.entries()) {
-    const product = savedProducts.find((row) => row.slug === slug)!;
-    await db
-      .insert(savedItems)
-      .values({ userId, productId: product.id, createdAt: minutesAgo(1000 - index) })
-      .onConflictDoNothing();
-  }
-
-  // The Visa card on Account > Saved cards. Not a real authorisation.
-  await db
-    .insert(savedCards)
-    .values({
-      userId,
-      authorizationCode: "AUTH_demo_visa_4417",
-      signature: "SIG_demo_visa_4417",
-      brand: "visa",
-      last4: "4417",
-      expMonth: "08",
-      expYear: "2028",
-      bank: "Demo Bank",
-      isDefault: true,
-    })
-    .onConflictDoNothing();
-
-  // Demo orders are recreated on every run (development only), replacing any order that
-  // took one of their numbers, so the screens always show the design's data.
-  const demoNumbers = ["SS-1007", "SS-1019", "SS-1031", "SS-1041", "SS-1042", "SS-1043"];
-  const stale = await db.select({ id: orders.id }).from(orders).where(inArray(orders.orderNumber, demoNumbers));
-  if (stale.length > 0) {
-    const ids = stale.map((row) => row.id);
-    await db.delete(notifications).where(inArray(notifications.orderId, ids));
-    await db.delete(orders).where(inArray(orders.id, ids));
-  }
-
-  const abuja = branchIds.get("abuja")!;
-  const line = (slug: string, name: string, quantity: number, price: number) => ({
-    productVariantId: variantIds.get(slug)!,
-    productNameSnapshot: name,
-    quantity,
-    unitPrice: price.toFixed(2),
-    lineTotal: (price * quantity).toFixed(2),
-  });
-
-  interface DemoOrder {
-    number: string;
-    status: "paid" | "dispatched" | "delivered";
-    fulfillmentType: "delivery" | "pickup";
-    branch: string;
-    placed: Date;
-    lines: ReturnType<typeof line>[];
-    deliveryFee: number;
-    distanceKm?: string;
-    discount?: number;
-    method: "card" | "bank_transfer";
-    card?: boolean;
-    events: [string, Date][];
-    delivery?: { status: "en_route" | "delivered"; pickedUpAt?: Date; deliveredAt?: Date };
-  }
-
-  const at = (iso: string) => new Date(iso);
-  const DEMO_ORDERS: DemoOrder[] = [
-    // Delivered tab.
-    {
-      number: "SS-1007",
-      status: "delivered",
-      fulfillmentType: "delivery",
-      branch: abuja,
-      placed: at("2026-09-02T09:20:00+01:00"),
-      lines: [
-        line("ceramic-mug", "Ceramic mug", 1, 3500),
-        line("mixed-vegetables", "Mixed vegetables", 1, 2500),
-        line("trail-mix", "Trail mix", 1, 4800),
-        line("dining-chair", "Dining chair", 1, 24000),
-        line("household-bleach", "Household bleach", 1, 4200),
-        line("baby-bath-cup", "Baby bath cup", 1, 2500),
-        line("usb-card-reader", "USB card reader", 1, 3200),
-        line("green-apples", "Green apples", 1, 3600),
-        line("fresh-orange-juice", "Fresh orange juice", 1, 3200),
-        line("ground-spice-mix", "Ground spice mix", 1, 2200),
-        line("vegetable-tray", "Vegetable tray", 1, 2000),
-      ],
-      deliveryFee: 1200,
-      distanceKm: "4.2",
-      method: "card",
-      card: true,
-      events: [
-        ["paid", at("2026-09-02T09:21:00+01:00")],
-        ["packed", at("2026-09-02T09:55:00+01:00")],
-        ["dispatched", at("2026-09-02T10:10:00+01:00")],
-        ["delivered", at("2026-09-02T10:52:00+01:00")],
-      ],
-      delivery: {
-        status: "delivered",
-        pickedUpAt: at("2026-09-02T10:10:00+01:00"),
-        deliveredAt: at("2026-09-02T10:52:00+01:00"),
-      },
-    },
-    {
-      number: "SS-1019",
-      status: "delivered",
-      fulfillmentType: "pickup",
-      branch: branchIds.get("wuse-2")!,
-      placed: at("2026-09-14T15:02:00+01:00"),
-      lines: [
-        line("badminton-racket", "Badminton racket", 1, 5000),
-        line("household-bleach", "Household bleach", 1, 3510),
-        line("green-apples", "Green apples", 1, 3240),
-      ],
-      deliveryFee: 0,
-      method: "card",
-      card: true,
-      events: [
-        ["paid", at("2026-09-14T15:03:00+01:00")],
-        ["packed", at("2026-09-14T15:30:00+01:00")],
-        ["ready_for_pickup", at("2026-09-14T15:31:00+01:00")],
-        ["delivered", at("2026-09-14T17:45:00+01:00")],
-      ],
-    },
-    {
-      number: "SS-1031",
-      status: "delivered",
-      fulfillmentType: "delivery",
-      branch: abuja,
-      placed: at("2026-09-28T11:40:00+01:00"),
-      lines: [
-        line("fresh-orange-juice", "Fresh orange juice", 2, 3200),
-        line("fresh-beef-cuts", "Fresh beef cuts", 2, 9500),
-        line("led-floodlight-50w", "LED floodlight, 50W", 1, 11500),
-        line("vitamin-d3-supplement", "Vitamin D3 supplement", 3, 1800),
-      ],
-      deliveryFee: 0,
-      distanceKm: "4.2",
-      method: "bank_transfer",
-      events: [
-        ["paid", at("2026-09-28T11:44:00+01:00")],
-        ["packed", at("2026-09-28T12:20:00+01:00")],
-        ["dispatched", at("2026-09-28T12:35:00+01:00")],
-        ["delivered", at("2026-09-28T13:15:00+01:00")],
-      ],
-      delivery: {
-        status: "delivered",
-        pickedUpAt: at("2026-09-28T12:35:00+01:00"),
-        deliveredAt: at("2026-09-28T13:15:00+01:00"),
-      },
-    },
-    // Last week's order: the Home page's "Buy again" row ("Reorder your last order").
-    {
-      number: "SS-1041",
-      status: "delivered",
-      fulfillmentType: "delivery",
-      branch: abuja,
-      placed: minutesAgo(7 * 24 * 60),
-      lines: [
-        line("green-apples", "Green apples", 2, 3240),
-        line("vitamin-d3-supplement", "Vitamin D3 supplement", 1, 7800),
-        line("ground-spice-mix", "Ground spice mix", 1, 4800),
-        line("household-bleach", "Household bleach", 1, 3570),
-        line("mixed-vegetables", "Mixed vegetables", 1, 2500),
-      ],
-      deliveryFee: 1200,
-      distanceKm: "4.2",
-      method: "card",
-      card: true,
-      events: [
-        ["paid", minutesAgo(7 * 24 * 60 - 1)],
-        ["packed", minutesAgo(7 * 24 * 60 - 35)],
-        ["dispatched", minutesAgo(7 * 24 * 60 - 50)],
-        ["delivered", minutesAgo(7 * 24 * 60 - 95)],
-      ],
-      delivery: {
-        status: "delivered",
-        pickedUpAt: minutesAgo(7 * 24 * 60 - 50),
-        deliveredAt: minutesAgo(7 * 24 * 60 - 95),
-      },
-    },
-    // "Order SS-1042 is on the way" (Home banner and Order tracking frame).
-    {
-      number: "SS-1042",
-      status: "dispatched",
-      fulfillmentType: "delivery",
-      branch: abuja,
-      placed: minutesAgo(70),
-      lines: [
-        line("trail-mix", "Trail mix", 2, 4320),
-        line("household-bleach", "Household bleach", 1, 4200),
-        line("fresh-beef-cuts", "Fresh beef cuts", 1, 9500),
-        line("vegetable-tray", "Vegetable tray", 2, 4050),
-      ],
-      deliveryFee: 1500,
-      distanceKm: "5.6",
-      method: "bank_transfer",
-      events: [
-        ["paid", minutesAgo(62)],
-        ["packed", minutesAgo(31)],
-        ["dispatched", minutesAgo(7)],
-      ],
-      delivery: { status: "en_route", pickedUpAt: minutesAgo(7) },
-    },
-    // "Thank you, Ada. Your order is in." (Order confirmed frame), being prepared.
-    {
-      number: "SS-1043",
-      status: "paid",
-      fulfillmentType: "delivery",
-      branch: abuja,
-      placed: minutesAgo(4),
-      lines: [
-        line("green-apples", "Green apples", 2, 3240),
-        line("ceramic-mug", "Ceramic mug", 1, 3500),
-        line("mixed-vegetables", "Mixed vegetables", 1, 2500),
-        line("vitamin-d3-supplement", "Vitamin D3 supplement", 1, 7800),
-      ],
-      deliveryFee: 1200,
-      distanceKm: "4.2",
-      discount: 2028,
-      method: "card",
-      card: true,
-      events: [["paid", minutesAgo(3)]],
-    },
-  ];
-
-  const [sidi10] = await db.select().from(promotions).where(eq(promotions.code, "SIDI10"));
-  for (const demo of DEMO_ORDERS) {
-    const subtotal = demo.lines.reduce((sum, item) => sum + Number(item.lineTotal), 0);
-    const total = subtotal - (demo.discount ?? 0) + demo.deliveryFee;
-    const [order] = await db
-      .insert(orders)
-      .values({
-        orderNumber: demo.number,
-        userId,
-        branchId: demo.branch,
-        addressId: demo.fulfillmentType === "delivery" ? home!.id : null,
-        fulfillmentType: demo.fulfillmentType,
-        deliveryDistanceKm: demo.distanceKm,
-        paymentMethod: demo.method,
-        status: demo.status,
-        subtotal: subtotal.toFixed(2),
-        discountAmount: (demo.discount ?? 0).toFixed(2),
-        deliveryFee: demo.deliveryFee.toFixed(2),
-        totalAmount: total.toFixed(2),
-        promotionId: demo.discount ? sidi10!.id : null,
-        createdAt: demo.placed,
-        updatedAt: demo.events.at(-1)?.[1] ?? demo.placed,
-      })
-      .returning();
-    await db.insert(orderItems).values(demo.lines.map((item, position) => ({ ...item, position, orderId: order!.id })));
-    await db.insert(orderStatusEvents).values([
-      { orderId: order!.id, status: "pending_payment" as const, createdAt: demo.placed },
-      ...demo.events.map(([status, createdAt]) => ({
-        orderId: order!.id,
-        status: status as typeof orderStatusEvents.$inferInsert.status,
-        createdAt,
-      })),
-    ]);
-    const paidAt = demo.events.find(([status]) => status === "paid")?.[1] ?? demo.placed;
-    await db.insert(payments).values({
-      orderId: order!.id,
-      gateway: "paystack",
-      gatewayReference: `${demo.number}-demo`,
-      amount: total.toFixed(2),
-      status: "successful",
-      paidAt,
-      channel: demo.card ? "card" : "bank_transfer",
-      cardBrand: demo.card ? "visa" : null,
-      cardLast4: demo.card ? "4417" : null,
-    });
-    if (demo.fulfillmentType === "delivery") {
-      await db.insert(deliveries).values({
-        orderId: order!.id,
-        status: demo.delivery?.status ?? "unassigned",
-        riderId: demo.delivery ? riderId : null,
-        pickedUpAt: demo.delivery?.pickedUpAt,
-        deliveredAt: demo.delivery?.deliveredAt,
-      });
-    }
-  }
 }
 
 async function main() {

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { computeTotals, type Kobo, type ProductDto } from "@sidi/shared";
+import { computeTotals, type CouponDto, type Kobo, type ProductDto } from "@sidi/shared";
 import { readStored, writeStored } from "./storage";
 
 export interface CartLine {
@@ -18,13 +18,18 @@ export interface CartLine {
   compareAtPrice?: Kobo | null;
   /** Links the cart row to the product page. */
   slug?: string;
+  /** For category coupons; absent on carts saved before it existed. */
+  categorySlug?: string;
 }
 
 export interface AppliedCoupon {
   code: string;
-  discountType: "percentage" | "fixed_amount";
+  discountType: CouponDto["discountType"];
   discountValue: number;
   minOrderValue: Kobo;
+  /** Absent on coupons saved before delivery-fee and category coupons existed. */
+  appliesTo?: CouponDto["appliesTo"];
+  categorySlugs?: string[] | null;
 }
 
 interface CartState {
@@ -130,6 +135,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             quantity,
             compareAtPrice: product.compareAtPrice,
             slug: product.slug,
+            categorySlug: product.categorySlug,
           };
           return { ...current, lines: [...current.lines, line] };
         });

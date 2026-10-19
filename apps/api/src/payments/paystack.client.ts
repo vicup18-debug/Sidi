@@ -44,6 +44,7 @@ const CHANNELS: Record<PaymentMethod, string[] | undefined> = {
   card: ["card"],
   bank_transfer: ["bank_transfer"],
   mobile_money: undefined,
+  pay_on_delivery: undefined, // never sent to Paystack: the rider collects
 };
 
 /**

@@ -55,4 +55,34 @@ test("offer badge percentages match the design", () => {
 
 test("delivery at 4.2km costs ₦1,200, as in the design", () => {
   assert.equal(formatNaira(deliveryFeeForDistance(4.2)), "₦1,200");
+  // Settings > Delivery and hours, "What shoppers pay"
+  assert.equal(formatNaira(deliveryFeeForDistance(2)), "₦700");
+  assert.equal(formatNaira(deliveryFeeForDistance(10)), "₦2,500");
+  assert.equal(formatNaira(deliveryFeeForDistance(15)), "₦3,000");
+});
+
+test("delivery-fee, free-delivery and category coupons", () => {
+  const lines = [
+    { unitPrice: naira(10_000), quantity: 1, categorySlug: "electronics" },
+    { unitPrice: naira(6_000), quantity: 1, categorySlug: "fresh-food" },
+  ];
+  const deliver500 = {
+    code: "DELIVER500",
+    discountType: "fixed_amount" as const,
+    discountValue: naira(500),
+    minOrderValue: naira(15_000),
+    appliesTo: "delivery_fee" as const,
+  };
+  assert.equal(computeTotals({ lines, coupon: deliver500, deliveryFee: naira(1200) }).discount, naira(500));
+  const free = { code: "FREE", discountType: "free_delivery" as const, discountValue: 0, minOrderValue: 0 };
+  assert.equal(computeTotals({ lines, coupon: free, deliveryFee: naira(1200) }).total, naira(16_000));
+  const xmas = {
+    code: "XMAS15",
+    discountType: "percentage" as const,
+    discountValue: 15,
+    minOrderValue: 0,
+    appliesTo: "categories" as const,
+    categorySlugs: ["electronics"],
+  };
+  assert.equal(computeTotals({ lines, coupon: xmas }).discount, naira(1_500));
 });

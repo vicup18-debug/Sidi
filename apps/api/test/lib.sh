@@ -50,3 +50,14 @@ signin_phone() { # PHONE [FULL NAME]
   call POST /auth/verify "{\"phone\":\"$normalised\",\"code\":\"$code\"}" "$jar" >/dev/null
   echo "$jar"
 }
+
+# The seed has the design's low stock (6 green apples at Malali). Tests order the same items
+# again and again, so top every branch up first; the out-of-stock spice mix stays at 0.
+restock() {
+  sql "update inventory set quantity_available = 500 where product_variant_id in (select v.id from product_variants v join products p on p.id = v.product_id where p.slug <> 'ground-spice-mix')" >/dev/null
+}
+
+# Cash a rider collected on pay-on-delivery drops and hasn't handed in yet, in kobo.
+cash_held() { sql "select (coalesce(sum(collected_amount), 0) * 100)::bigint from deliveries where rider_id = (select id from riders where full_name = '$1') and collected_method = 'cash' and cash_hand_in_id is null"; }
+# SS-1047's ₦12,300 back in Musa's hands (an earlier run may have handed it in).
+reset_ss1047_cash() { sql "update deliveries set cash_hand_in_id = null where order_id = (select id from orders where order_number = 'SS-1047')" >/dev/null; }

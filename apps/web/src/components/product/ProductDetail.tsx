@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, Heart, House, MapPin, ShoppingCart, Tag, Truck } from "lucide-react";
 import {
   DELIVERY_ETA_MINUTES,
-  DELIVERY_PRICING,
   PICKUP_READY_MINUTES,
   discountPercent,
   formatNaira,
@@ -20,7 +19,6 @@ import { useSession } from "@/lib/session";
 import styles from "./ProductPage.module.css";
 
 // PLACEHOLDER until Sidi and Sons confirms its returns policy (the design shows "[Return window]").
-const RETURN_WINDOW = "[Return window]";
 
 /** The top card (gallery, price, options, add to cart) and the "Delivery and returns" panel. */
 export function ProductDetail({ detail }: { detail: ProductDetailDto }) {
@@ -199,16 +197,30 @@ export function ProductDetail({ detail }: { detail: ProductDetailDto }) {
         </div>
       </section>
 
-      <DeliveryPanel variantId={chosen.variantId} isPerishable={detail.isPerishable} />
+      <DeliveryPanel variantId={chosen.variantId} returnWindowHours={detail.returnWindowHours} />
     </div>
   );
 }
 
 /** "Delivery and returns": the fee to the shopper's default address, pickup, and the returns rule. */
-function DeliveryPanel({ variantId, isPerishable }: { variantId: string; isPerishable: boolean }) {
+function DeliveryPanel({ variantId, returnWindowHours }: { variantId: string; returnWindowHours: number | null }) {
   const { shopper, openSignIn } = useSession();
   const [address, setAddress] = useState<SavedAddressDto | null>(null);
   const [fee, setFee] = useState<number | null>(null);
+  // Without an address: "from ₦700", the lowest fee in Settings.
+  const [minFee, setMinFee] = useState<number | null>(null);
+  const returns = returnsCopy(returnWindowHours);
+
+  useEffect(() => {
+    let cancelled = false;
+    storeApi
+      .store()
+      .then((info) => !cancelled && setMinFee(info.deliveryFee.minFee))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!shopper) {
@@ -277,7 +289,8 @@ function DeliveryPanel({ variantId, isPerishable }: { variantId: string; isPeris
         </span>
         <div>
           <p className={styles.deliveryTitle}>
-            Delivery: {fee !== null ? formatNaira(fee) : `from ${formatNaira(DELIVERY_PRICING.baseFee)}`}
+            Delivery:{" "}
+            {fee !== null ? formatNaira(fee) : minFee !== null ? `from ${formatNaira(minFee)}` : "by distance"}
           </p>
           <p className={styles.deliveryText}>
             Arrives in about {DELIVERY_ETA_MINUTES.min} to {DELIVERY_ETA_MINUTES.max} minutes after your order is
@@ -301,14 +314,28 @@ function DeliveryPanel({ variantId, isPerishable }: { variantId: string; isPeris
           <CircleCheck aria-hidden strokeWidth={2} />
         </span>
         <div>
-          <p className={styles.deliveryTitle}>Returns</p>
-          <p className={styles.deliveryText}>
-            {isPerishable
-              ? "Fresh food cannot be returned. If something is wrong when it arrives, tell us and we will refund it."
-              : `${RETURN_WINDOW} for eligible items. Perishables cannot be returned.`}
-          </p>
+          <p className={styles.deliveryTitle}>{returns.title}</p>
+          <p className={styles.deliveryText}>{returns.text}</p>
         </div>
       </div>
     </aside>
   );
+}
+
+/** "Returns: 7 days / Return within 7 days if it is faulty or unused." (set per product in the admin). */
+function returnsCopy(hours: number | null): { title: string; text: string } {
+  if (!hours) {
+    return {
+      title: "Returns: not returnable",
+      text: "This item can't be returned. If something is wrong when it arrives, tell us and we will refund it.",
+    };
+  }
+  if (hours < 48) {
+    return {
+      title: `Returns: ${hours} hours`,
+      text: `Report any problem within ${hours} hours of delivery for a refund.`,
+    };
+  }
+  const days = Math.round(hours / 24);
+  return { title: `Returns: ${days} days`, text: `Return within ${days} days if it is faulty or unused.` };
 }

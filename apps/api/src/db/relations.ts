@@ -2,6 +2,7 @@ import { relations } from "drizzle-orm";
 import {
   addresses,
   branches,
+  cashHandIns,
   categories,
   deliveries,
   inventory,
@@ -17,6 +18,8 @@ import {
   savedCards,
   savedItems,
   sessions,
+  staffAlerts,
+  userBranchAssignments,
   users,
 } from "./schema";
 
@@ -26,6 +29,12 @@ export const usersRelations = relations(users, ({ many }) => ({
   sessions: many(sessions),
   savedItems: many(savedItems),
   savedCards: many(savedCards),
+  branchAssignments: many(userBranchAssignments),
+}));
+
+export const userBranchAssignmentsRelations = relations(userBranchAssignments, ({ one }) => ({
+  user: one(users, { fields: [userBranchAssignments.userId], references: [users.id] }),
+  branch: one(branches, { fields: [userBranchAssignments.branchId], references: [branches.id] }),
 }));
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({
@@ -100,6 +109,18 @@ export const deliveriesRelations = relations(deliveries, ({ one }) => ({
   rider: one(riders, { fields: [deliveries.riderId], references: [riders.id] }),
 }));
 
-export const ridersRelations = relations(riders, ({ one }) => ({
+export const ridersRelations = relations(riders, ({ one, many }) => ({
   user: one(users, { fields: [riders.userId], references: [users.id] }),
+  branch: one(branches, { fields: [riders.branchId], references: [branches.id] }),
+  deliveries: many(deliveries),
+  cashHandIns: many(cashHandIns),
+}));
+
+export const cashHandInsRelations = relations(cashHandIns, ({ one }) => ({
+  rider: one(riders, { fields: [cashHandIns.riderId], references: [riders.id] }),
+}));
+
+export const staffAlertsRelations = relations(staffAlerts, ({ one }) => ({
+  order: one(orders, { fields: [staffAlerts.orderId], references: [orders.id] }),
+  branch: one(branches, { fields: [staffAlerts.branchId], references: [branches.id] }),
 }));

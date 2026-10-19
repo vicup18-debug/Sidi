@@ -23,9 +23,10 @@ import {
   users,
 } from "../db/schema";
 import { NotificationsService } from "../notifications/notifications.service";
+import { AlertsService } from "../alerts/alerts.service";
 import { PaystackClient, type PaystackTransaction } from "./paystack.client";
 
-const PAID_STATUSES: OrderStatus[] = ["paid", "packed", "ready_for_pickup", "dispatched", "delivered"];
+const PAID_STATUSES: OrderStatus[] = ["paid", "confirmed", "packed", "ready_for_pickup", "dispatched", "delivered"];
 /** Paystack statuses that mean the shopper may still complete the payment (e.g. a transfer in flight). */
 const IN_FLIGHT = new Set(["ongoing", "pending", "processing", "queued"]);
 const FAILED = new Set(["failed", "reversed"]);
@@ -57,6 +58,7 @@ export class PaymentsService {
     @InjectDb() private readonly db: Database,
     private readonly paystack: PaystackClient,
     private readonly notifications: NotificationsService,
+    private readonly alerts: AlertsService,
   ) {}
 
   get enabled(): boolean {
@@ -224,9 +226,7 @@ export class PaymentsService {
         return;
       }
 
-      await tx.update(orders).set({ status: "paid" }).where(eq(orders.id, order.id));
-      await tx.insert(orderStatusEvents).values({ orderId: order.id, status: "paid" });
-      await this.takeStock(tx, order);
+      await this.accept(tx, order, "paid");
       if (isCard && card?.reusable && card.authorization_code && card.signature && card.last4) {
         // Account > Saved cards. Paystack keeps the card; we keep its reusable authorisation.
         const [hasDefault] = await tx
@@ -251,14 +251,67 @@ export class PaymentsService {
             set: { authorizationCode: card.authorization_code },
           });
       }
-      if (order.promotionId) {
-        await tx
-          .update(promotions)
-          .set({ timesUsed: sql`${promotions.timesUsed} + 1` })
-          .where(eq(promotions.id, order.promotionId));
-      }
-      await this.notifications.queue(tx, { userId: order.userId, orderId: order.id, event: "payment_confirmed" });
       this.logger.log(`Order ${order.orderNumber} paid (${transaction.reference}, ${transaction.channel ?? "?"})`);
+    });
+  }
+
+  /**
+   * The order is in: paid online ("paid") or pay on delivery ("confirmed"). Takes the stock,
+   * counts the coupon, tells the shopper and raises the staff "New order" alert. Call once,
+   * inside the transaction that moves the order out of pending_payment.
+   */
+  async accept(tx: DbOrTx, order: typeof orders.$inferSelect, status: "paid" | "confirmed"): Promise<void> {
+    await tx.update(orders).set({ status }).where(eq(orders.id, order.id));
+    await tx.insert(orderStatusEvents).values({ orderId: order.id, status });
+    await this.takeStock(tx, order);
+    if (order.promotionId) {
+      await tx
+        .update(promotions)
+        .set({ timesUsed: sql`${promotions.timesUsed} + 1` })
+        .where(eq(promotions.id, order.promotionId));
+    }
+    await this.notifications.queue(tx, {
+      userId: order.userId,
+      orderId: order.id,
+      event: status === "paid" ? "payment_confirmed" : "order_placed",
+    });
+    await this.alerts.newOrder(tx, order.id);
+  }
+
+  /**
+   * Partial refund to the card or account the order was paid with: lighter weighed items,
+   * items picked as unavailable. Returns false when there's no online payment to refund
+   * (pay on delivery: the rider simply collects less).
+   */
+  async refundPart(tx: DbOrTx, orderId: string, amountKobo: number): Promise<boolean> {
+    if (amountKobo <= 0) return false;
+    const [paid] = await tx
+      .select()
+      .from(payments)
+      .where(and(eq(payments.orderId, orderId), eq(payments.status, "successful")))
+      .for("update");
+    if (!paid || paid.gateway !== "paystack") return false;
+    if (this.paystack.enabled && !paid.gatewayReference.endsWith("-demo")) {
+      await this.paystack.refund(paid.gatewayReference, amountKobo);
+    }
+    return true;
+  }
+
+  /** Pay on delivery: the rider took the money (transfer, card on a POS, or cash). */
+  async recordCollection(
+    tx: DbOrTx,
+    order: typeof orders.$inferSelect,
+    method: "transfer" | "card" | "cash",
+    amountKobo: number,
+  ): Promise<void> {
+    await tx.insert(payments).values({
+      orderId: order.id,
+      gateway: "rider",
+      gatewayReference: `${order.orderNumber}-cod-${randomBytes(4).toString("hex")}`,
+      amount: koboToNaira(amountKobo).toFixed(2),
+      status: "successful",
+      paidAt: new Date(),
+      channel: method === "card" ? "pos" : method === "transfer" ? "bank_transfer" : "cash",
     });
   }
 
@@ -266,15 +319,24 @@ export class PaymentsService {
    * Refunds the successful payment on an order (cancellation). Returns false when there
    * was nothing to refund. Throws if Paystack refuses, so the order isn't marked cancelled.
    */
-  async refundOrder(tx: DbOrTx, orderId: string): Promise<boolean> {
+  async refundOrder(tx: DbOrTx, orderId: string, keepKobo = 0): Promise<boolean> {
     const [paid] = await tx
       .select()
       .from(payments)
       .where(and(eq(payments.orderId, orderId), eq(payments.status, "successful")))
       .for("update");
     if (!paid) return false;
-    if (this.paystack.enabled && !paid.gatewayReference.endsWith("-demo")) {
-      await this.paystack.refund(paid.gatewayReference, nairaToKobo(paid.amount));
+    // Whatever part was already refunded at packing (weight, unavailable items) isn't refunded twice.
+    const [order] = await tx.select({ refunded: orders.refundedAmount }).from(orders).where(eq(orders.id, orderId));
+    // keepKobo: the delivery fee once the rider has set off.
+    const amount = nairaToKobo(paid.amount) - nairaToKobo(order?.refunded ?? "0") - keepKobo;
+    if (
+      paid.gateway === "paystack" &&
+      amount > 0 &&
+      this.paystack.enabled &&
+      !paid.gatewayReference.endsWith("-demo")
+    ) {
+      await this.paystack.refund(paid.gatewayReference, amount);
     }
     await tx.update(payments).set({ status: "refunded", refundedAt: new Date() }).where(eq(payments.id, paid.id));
     return true;
@@ -319,6 +381,11 @@ export class PaymentsService {
       }
     }
     if (short.length > 0) await this.audit(tx, "order_oversold", "order", order.id, { items: short });
+    await this.alerts.stockChanged(
+      tx,
+      order.branchId,
+      items.map((item) => item.productVariantId),
+    );
   }
 
   private async audit(tx: DbOrTx, action: string, entityType: string, entityId: string, details: unknown) {

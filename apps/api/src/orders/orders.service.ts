@@ -46,10 +46,11 @@ import { PaymentsService } from "../payments/payments.service";
 import { NotificationsService, type OrderEvent } from "../notifications/notifications.service";
 import { assetUrl } from "../common/assets";
 import type { SessionUser } from "../auth/session";
-import { hoursLabel } from "../checkout/branches";
+import { branchLabel, hoursLabel } from "../checkout/branches";
+import { FulfilmentService, type Actor } from "./fulfilment.service";
 
 const TABS: Record<OrderTab, OrderStatus[]> = {
-  active: ["pending_payment", "paid", "packed", "ready_for_pickup", "dispatched"],
+  active: ["pending_payment", "confirmed", "paid", "packed", "ready_for_pickup", "dispatched"],
   delivered: ["delivered"],
   cancelled: ["cancelled", "failed"],
 };
@@ -60,6 +61,7 @@ const UNPAID_EXPIRY_MS = 2 * 60 * 60_000;
 /** Status changes staff can make, and what each needs. */
 const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus[]>> = {
   paid: ["packed", "cancelled"],
+  confirmed: ["packed", "cancelled"],
   packed: ["dispatched", "ready_for_pickup", "cancelled"],
   ready_for_pickup: ["delivered"],
   dispatched: ["delivered"],
@@ -75,6 +77,7 @@ export function statusBadge(
     case "pending_payment":
       return { label: "Awaiting payment", tone: "warning" };
     case "paid":
+    case "confirmed":
       return { label: "Being prepared", tone: "brand" };
     case "packed":
       return { label: "Packed", tone: "brand" };
@@ -112,6 +115,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     private readonly catalog: CatalogService,
     private readonly payments: PaymentsService,
     private readonly notifications: NotificationsService,
+    private readonly fulfilment: FulfilmentService,
   ) {}
 
   onModuleInit() {
@@ -215,7 +219,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   async activeOrder(user: SessionUser): Promise<ActiveOrderDto | null> {
     const order = await this.loadOrder(
       this.db,
-      and(eq(orders.userId, user.id), inArray(orders.status, ["paid", "packed", "ready_for_pickup", "dispatched"])),
+      and(
+        eq(orders.userId, user.id),
+        inArray(orders.status, ["paid", "confirmed", "packed", "ready_for_pickup", "dispatched"]),
+      ),
     );
     if (!order) return null;
     return this.toBanner(order, new Date());
@@ -250,10 +257,15 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         .where(and(eq(orders.userId, user.id), eq(orders.orderNumber, orderNumber)))
         .for("update");
       if (!order) throw new NotFoundException("Order not found");
-      if (order.status !== "pending_payment" && order.status !== "paid") {
+      if (order.status !== "pending_payment" && order.status !== "paid" && order.status !== "confirmed") {
         throw new ConflictException(cancelNote(order.status) ?? "This order can no longer be cancelled.");
       }
-      await this.cancelInside(tx, order, user.id, "Cancelled by the shopper");
+      await this.fulfilment.cancelInside(
+        tx,
+        order,
+        { id: user.id, name: user.fullName, branchIds: null },
+        "Cancelled by the shopper",
+      );
     });
     return this.detail(user, orderNumber);
   }
@@ -286,51 +298,45 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     orderNumber: string,
     input: { status: OrderStatus; riderId?: string },
   ): Promise<string> {
-    let userId = "";
-    await this.db.transaction(async (tx) => {
-      const [order] = await tx.select().from(orders).where(eq(orders.orderNumber, orderNumber)).for("update");
-      if (!order) throw new NotFoundException("Order not found");
-      userId = order.userId;
-      const allowedNext = NEXT_STATUS[order.status] ?? [];
-      if (!allowedNext.includes(input.status)) {
-        throw new BadRequestException(`An order that is ${order.status} can't become ${input.status}.`);
-      }
-      if (input.status === "dispatched" && order.fulfillmentType !== "delivery") {
-        throw new BadRequestException("Pickup orders become ready for pickup, not dispatched.");
-      }
-      if (input.status === "ready_for_pickup" && order.fulfillmentType !== "pickup") {
-        throw new BadRequestException("Delivery orders are dispatched, not made ready for pickup.");
-      }
-      if (input.status === "cancelled") {
-        await this.cancelInside(tx, order, actorId, "Cancelled by staff");
-        return;
-      }
-
-      await tx.update(orders).set({ status: input.status }).where(eq(orders.id, order.id));
-      await tx.insert(orderStatusEvents).values({ orderId: order.id, status: input.status, actorUserId: actorId });
-
-      if (input.status === "dispatched") {
-        const riderId = input.riderId ?? (await this.pickRider(tx, order.branchId));
+    const [order] = await this.db.select().from(orders).where(eq(orders.orderNumber, orderNumber));
+    if (!order) throw new NotFoundException("Order not found");
+    const allowedNext = NEXT_STATUS[order.status] ?? [];
+    if (!allowedNext.includes(input.status)) {
+      throw new BadRequestException(`An order that is ${order.status} can't become ${input.status}.`);
+    }
+    if (input.status === "dispatched" && order.fulfillmentType !== "delivery") {
+      throw new BadRequestException("Pickup orders become ready for pickup, not dispatched.");
+    }
+    if (input.status === "ready_for_pickup" && order.fulfillmentType !== "pickup") {
+      throw new BadRequestException("Delivery orders are dispatched, not made ready for pickup.");
+    }
+    const [who] = actorId ? await this.db.select().from(users).where(eq(users.id, actorId)) : [];
+    const actor: Actor = { id: actorId, name: who?.fullName ?? "Staff", branchIds: null, isMain: true };
+    switch (input.status) {
+      case "packed":
+        await this.fulfilment.markPacked(actor, order.id, { force: true });
+        break;
+      case "ready_for_pickup":
+        await this.fulfilment.readyForPickup(actor, order.id);
+        break;
+      case "dispatched": {
+        const riderId = input.riderId ?? (await this.pickRider(this.db, order.branchId));
         if (!riderId) throw new BadRequestException("Assign a rider first.");
-        await tx
-          .insert(deliveries)
-          .values({ orderId: order.id, riderId, status: "en_route", pickedUpAt: new Date() })
-          .onConflictDoUpdate({
-            target: deliveries.orderId,
-            set: { riderId, status: "en_route", pickedUpAt: new Date() },
-          });
+        await this.fulfilment.assignRider(actor, order.id, { riderId });
+        await this.fulfilment.handedToRider(actor, order.id, { onTheWay: true });
+        break;
       }
-      if (input.status === "delivered" && order.fulfillmentType === "delivery") {
-        await tx
-          .update(deliveries)
-          .set({ status: "delivered", deliveredAt: new Date() })
-          .where(eq(deliveries.orderId, order.id));
-      }
-      const event: OrderEvent | null =
-        input.status === "packed" && order.fulfillmentType === "pickup" ? null : (input.status as OrderEvent);
-      if (event) await this.notifications.queue(tx, { userId: order.userId, orderId: order.id, event });
-    });
-    return userId;
+      case "delivered":
+        if (order.fulfillmentType === "pickup") await this.fulfilment.collected(actor, order.id);
+        else await this.fulfilment.delivered(actor, order.id, { method: "transfer", handedTo: "customer" });
+        break;
+      case "cancelled":
+        await this.fulfilment.cancel(actor, order.id, { reason: "other" });
+        break;
+      default:
+        throw new BadRequestException(`Can't move an order to ${input.status}.`);
+    }
+    return order.userId;
   }
 
   /** Cancels unpaid orders left behind when shoppers abandon payment. */
@@ -356,45 +362,20 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     return stale.length;
   }
 
-  private async cancelInside(tx: DbOrTx, order: typeof orders.$inferSelect, actorId: string | null, note: string) {
-    if (order.status === "paid" || order.status === "packed") {
-      // Refund first: if Paystack refuses, the order stays as it was.
-      await this.payments.refundOrder(tx, order.id);
-      const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, order.id));
-      for (const item of items) {
-        await tx
-          .update(inventory)
-          .set({ quantityAvailable: sql`${inventory.quantityAvailable} + ${item.quantity}` })
-          .where(and(eq(inventory.branchId, order.branchId), eq(inventory.productVariantId, item.productVariantId)));
-      }
-      if (order.promotionId) {
-        await tx
-          .update(promotions)
-          .set({ timesUsed: sql`GREATEST(${promotions.timesUsed} - 1, 0)` })
-          .where(eq(promotions.id, order.promotionId));
-      }
-      await tx.insert(auditLogs).values({
-        actorUserId: actorId,
-        action: "order_cancelled_refunded",
-        entityType: "order",
-        entityId: order.id,
-        details: { orderNumber: order.orderNumber },
-      });
-    }
-    await tx.update(orders).set({ status: "cancelled" }).where(eq(orders.id, order.id));
-    await tx.insert(orderStatusEvents).values({ orderId: order.id, status: "cancelled", actorUserId: actorId, note });
-    if (order.status !== "pending_payment") {
-      await this.notifications.queue(tx, { userId: order.userId, orderId: order.id, event: "cancelled" });
-    }
-  }
-
+  /** An on-duty in-house rider, preferring the branch's own. */
   private async pickRider(tx: DbOrTx, branchId: string): Promise<string | null> {
-    const [rider] = await tx
-      .select({ id: riders.id })
+    const rows = await tx
+      .select({ id: riders.id, branchId: riders.branchId })
       .from(riders)
-      .where(and(eq(riders.branchId, branchId), eq(riders.isAvailable, true)))
-      .limit(1);
-    return rider?.id ?? null;
+      .where(
+        and(
+          eq(riders.kind, "in_house"),
+          eq(riders.isActive, true),
+          eq(riders.isAvailable, true),
+          eq(riders.onDuty, true),
+        ),
+      );
+    return (rows.find((row) => row.branchId === branchId) ?? rows[0])?.id ?? null;
   }
 
   private steps(order: FullOrder, now: Date): { steps: TrackerStepDto[]; current: number } {
@@ -405,14 +386,20 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const times: (Date | null)[] = delivery
       ? [
           order.createdAt,
-          eventAt("paid"),
+          eventAt("paid") ?? eventAt("confirmed"),
           eventAt("packed"),
           order.delivery?.pickedUpAt ?? eventAt("dispatched"),
           // On its way from the moment the rider has it.
           order.delivery?.pickedUpAt ?? eventAt("dispatched"),
           order.delivery?.deliveredAt ?? eventAt("delivered"),
         ]
-      : [order.createdAt, eventAt("paid"), eventAt("packed"), eventAt("ready_for_pickup"), eventAt("delivered")];
+      : [
+          order.createdAt,
+          eventAt("paid") ?? eventAt("confirmed"),
+          eventAt("packed"),
+          eventAt("ready_for_pickup"),
+          eventAt("delivered"),
+        ];
 
     let current: number;
     let detail: string | null = null;
@@ -422,8 +409,12 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         detail = "Waiting for payment";
         break;
       case "paid":
+      case "confirmed":
         current = 1;
-        detail = "Our team is picking your items";
+        detail =
+          order.placedAfterHours && !order.pickingStartedAt
+            ? "We'll pack it when the branch opens"
+            : "Our team is picking your items";
         break;
       case "packed":
         current = 3;
@@ -487,7 +478,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         order.delivery?.pickedUpAt ?? null,
         now,
       )} minutes`;
-    } else if (delivery && (order.status === "paid" || order.status === "packed")) {
+    } else if (delivery && (order.status === "paid" || order.status === "confirmed" || order.status === "packed")) {
       etaLabel = `Arriving in about ${DELIVERY_ETA_MINUTES.min} to ${DELIVERY_ETA_MINUTES.max} minutes`;
     } else if (order.status === "ready_for_pickup" && order.branch) {
       etaLabel = hoursLabel(order.branch, now);
@@ -509,7 +500,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       etaLabel,
       rider:
         rider && (order.status === "dispatched" || order.status === "delivered")
-          ? { name: rider.user.fullName.split(" ")[0] ?? rider.user.fullName, phone: rider.phone }
+          ? { name: firstWord(rider.user?.fullName ?? rider.fullName), phone: rider.phone }
           : null,
       deliveringTo: address
         ? [address.label ?? address.name, address.line1, address.area].filter(Boolean).join(", ")
@@ -517,7 +508,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       pickupBranch:
         !delivery && order.branch
           ? {
-              label: [order.branch.name, order.branch.area, order.branch.city].filter(Boolean).join(", "),
+              label: branchLabel(order.branch),
               address: order.branch.address,
               hoursLabel: hoursLabel(order.branch, now),
             }
@@ -544,15 +535,23 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       paymentLabel: paid
         ? paid.status === "refunded"
           ? "Refunded"
-          : `Paid by ${paidWith}`
-        : order.status === "cancelled"
-          ? "Not paid"
-          : "Awaiting payment",
+          : paid.gateway === "rider"
+            ? `Paid on delivery by ${paidWith}`
+            : `Paid by ${paidWith}`
+        : order.paymentMethod === "pay_on_delivery"
+          ? order.status === "cancelled"
+            ? "Not paid"
+            : order.fulfillmentType === "pickup"
+              ? "Pay at pickup"
+              : "Pay on delivery"
+          : order.status === "cancelled"
+            ? "Not paid"
+            : "Awaiting payment",
       paidWith,
       paid: Boolean(paid && paid.status === "successful"),
       paymentReference: order.status === "pending_payment" ? (pending?.gatewayReference ?? null) : null,
       weightNote,
-      canCancel: order.status === "pending_payment" || order.status === "paid",
+      canCancel: order.status === "pending_payment" || order.status === "paid" || order.status === "confirmed",
       cancelNote: cancelNote(order.status),
     };
   }
@@ -563,7 +562,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const delivery = order.fulfillmentType === "delivery";
     let headline = `Order ${n} is ${statusBadge(order.status, order.fulfillmentType).label.toLowerCase()}`;
     let detail = steps[current]?.detail ?? "";
-    if (order.status === "paid") {
+    if (order.status === "paid" || order.status === "confirmed") {
       headline = `Order ${n} is being prepared`;
       detail = "Our team is picking your items.";
     } else if (order.status === "packed") {
@@ -655,9 +654,17 @@ function paymentMethodLabel(payment: typeof payments.$inferSelect): string {
       return "bank account";
     case "mobile_money":
       return "mobile money";
+    case "pos":
+      return "card";
+    case "cash":
+      return "cash";
     case "card":
       return "card";
     default:
       return "Paystack";
   }
+}
+
+function firstWord(name: string): string {
+  return name.trim().split(/\s+/)[0] ?? name;
 }

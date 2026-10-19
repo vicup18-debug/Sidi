@@ -9,3 +9,6 @@ coverage/
 !.env.example
 .DS_Store
 *.tsbuildinfo
+
+# Photos uploaded in the admin (local disk storage)
+apps/api/uploads/

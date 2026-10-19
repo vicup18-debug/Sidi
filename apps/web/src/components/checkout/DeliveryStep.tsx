@@ -35,7 +35,7 @@ export function DeliveryStep({
   const router = useRouter();
   const cart = useCart();
   const checkout = useCheckout();
-  const { quote, error, loading } = useQuote(checkout, savedAddresses);
+  const { quote, error, errorCode, loading } = useQuote(checkout, savedAddresses);
   // The address being added or edited: a saved one has its id (edits go to the account).
   const [editing, setEditing] = useState<{ id?: string; values: Partial<NewAddress> } | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -143,6 +143,11 @@ export function DeliveryStep({
   }
 
   const delivery = checkout.fulfillment === "delivery";
+  const outsideArea = delivery && errorCode === "outside_delivery_area";
+  // "We are closed for today": the branch packs it when it opens.
+  const closed = quote?.afterHours ?? null;
+  const opening = closed ? `${closed.opensAt} ${closed.day}` : "";
+
   const hasAddress = Boolean(
     checkout.addressChoice &&
       (checkout.addressChoice === "new"
@@ -156,11 +161,13 @@ export function DeliveryStep({
   const blocker =
     delivery && !hasAddress
       ? "Add a delivery address to continue."
-      : !delivery && !contactValid
-        ? "Add your name and phone number so we can tell you when it's ready."
-        : unavailable
-          ? "Some items don't have enough stock. Reduce or remove them in your cart."
-          : error;
+      : outsideArea
+        ? "We don't deliver to this address yet. Switch to pickup or choose another address."
+        : !delivery && !contactValid
+          ? "Add your name and phone number so we can tell you when it's ready."
+          : unavailable
+            ? "Some items don't have enough stock. Reduce or remove them in your cart."
+            : error;
 
   const continueToPayment = () => {
     if (loading || (!quote && !error)) {
@@ -184,6 +191,23 @@ export function DeliveryStep({
       <div className={styles.form}>
         <h1 className={styles.heading}>How would you like to get your order?</h1>
 
+        {closed && (
+          <div className={cx(styles.notice, styles.noticeWide)} role="status">
+            <Clock aria-hidden strokeWidth={2} />
+            <div>
+              <p className={styles.noticeTitle}>
+                {closed.when === "today" ? "We are not open yet" : "We are closed for today"}
+              </p>
+              <p className={styles.noticeText}>
+                You can still order now. {quote?.branchName} branch will pack it when we open at {opening}
+                {delivery
+                  ? `, and it should reach you about ${DELIVERY_ETA_MINUTES.min} to ${DELIVERY_ETA_MINUTES.max} minutes later.`
+                  : `, ready to collect from ${closed.readyAt}.`}
+              </p>
+            </div>
+          </div>
+        )}
+
         <section className={styles.card} aria-label="Delivery or pickup">
           <div className={styles.methods} role="radiogroup" aria-label="Delivery or pickup">
             <OptionCard
@@ -192,7 +216,11 @@ export function DeliveryStep({
               checked={delivery}
               onChange={() => update({ fulfillment: "delivery" })}
               title="Delivery"
-              description="Our riders bring it to your door, usually within the hour."
+              description={
+                closed
+                  ? `Delivered ${closed.day === "tomorrow" ? "tomorrow morning" : closed.day}, after we open at ${closed.opensAt}.`
+                  : "Our riders bring it to your door, usually within the hour."
+              }
               meta={deliveryMeta}
             />
             <OptionCard
@@ -201,7 +229,11 @@ export function DeliveryStep({
               checked={!delivery}
               onChange={() => update({ fulfillment: "pickup" })}
               title="Pickup"
-              description={`Collect it from a Sidi & Sons branch. Ready in about ${PICKUP_READY_MINUTES} minutes.`}
+              description={
+                closed
+                  ? `Ready to collect from ${closed.readyAt} ${closed.day}.`
+                  : `Collect it from a Sidi & Sons branch. Ready in about ${PICKUP_READY_MINUTES} minutes.`
+              }
               meta="Free"
             />
           </div>
@@ -266,12 +298,27 @@ export function DeliveryStep({
               <Plus aria-hidden strokeWidth={2.25} />
               Add a new address
             </button>
-            {quote?.distanceKm != null && hasAddress && (
-              <p className={styles.note}>
-                <Truck aria-hidden strokeWidth={2} />
-                {quote.distanceKm}km from the store. Delivery is {formatNaira(quote.deliveryFee)} and should arrive in
-                about {DELIVERY_ETA_MINUTES.min} to {DELIVERY_ETA_MINUTES.max} minutes.
-              </p>
+            {outsideArea && hasAddress ? (
+              <div className={styles.notice} role="alert">
+                <AlertCircle aria-hidden strokeWidth={2} />
+                <div>
+                  <p className={styles.noticeTitle}>{outsideTitle(error)}</p>
+                  <p className={styles.noticeText}>{outsideText(error)}</p>
+                  <button type="button" className={styles.noticeLink} onClick={() => update({ fulfillment: "pickup" })}>
+                    Switch to pickup
+                  </button>
+                </div>
+              </div>
+            ) : (
+              quote?.distanceKm != null &&
+              hasAddress && (
+                <p className={styles.note}>
+                  <Truck aria-hidden strokeWidth={2} />
+                  {closed
+                    ? `${quote.distanceKm}km from ${quote.branchName} branch. Delivery is ${formatNaira(quote.deliveryFee)}, sent out after we open ${closed.day}.`
+                    : `${quote.distanceKm}km from the store. Delivery is ${formatNaira(quote.deliveryFee)} and should arrive in about ${DELIVERY_ETA_MINUTES.min} to ${DELIVERY_ETA_MINUTES.max} minutes.`}
+                </p>
+              )
             )}
           </section>
         ) : (
@@ -378,8 +425,20 @@ export function DeliveryStep({
           onCancel={closeForm}
           onSave={saveAddress}
           onDelete={editing.id || editing.values.line1 ? deleteAddress : undefined}
+          onSwitchToPickup={() => update({ fulfillment: "pickup" })}
         />
       )}
     </>
   );
+}
+
+/** "We do not deliver to Abuja yet": the API's message is "We do not deliver to X yet. <rest>" */
+function outsideTitle(message: string | null): string {
+  const match = message?.match(/^(We do not deliver to [^.]+ yet)\./);
+  return match?.[1] ?? "This address is outside our delivery area";
+}
+
+function outsideText(message: string | null): string {
+  const match = message?.match(/^We do not deliver to [^.]+ yet\. (.+)$/);
+  return match?.[1] ?? "You can still order and pick up from a Sidi & Sons branch.";
 }

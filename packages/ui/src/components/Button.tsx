@@ -10,7 +10,8 @@ import styles from "./Button.module.css";
  * Red is reserved for offers, so there is no red button.
  */
 export type ButtonVariant = "primary" | "brand" | "secondary" | "tonal" | "ghost";
-export type ButtonSize = "large" | "medium";
+/** xlarge (56px): the rider app's thumb-sized actions. */
+export type ButtonSize = "xlarge" | "large" | "medium";
 
 interface CommonProps {
   variant?: ButtonVariant;

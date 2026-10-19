@@ -50,7 +50,7 @@ export const createOrderSchema = quoteSchema.extend({
   addressId: z.string().uuid().optional(),
   address: addressSchema.optional(),
   note: z.string().trim().max(500).optional(),
-  paymentMethod: z.enum(["card", "bank_transfer", "mobile_money"]),
+  paymentMethod: z.enum(["card", "bank_transfer", "mobile_money", "pay_on_delivery"]),
   customer: z.object({
     fullName: z.string().trim().min(2).max(150),
     phone: z

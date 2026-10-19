@@ -9,6 +9,9 @@ import { CheckoutModule } from "./checkout/checkout.module";
 import { AccountModule } from "./account/account.module";
 import { OrdersModule } from "./orders/orders.module";
 import { AdminModule } from "./admin/admin.module";
+import { SettingsModule } from "./settings/settings.service";
+import { AlertsModule } from "./alerts/alerts.service";
+import { RiderModule } from "./rider/rider.module";
 
 @Controller("health")
 class HealthController {
@@ -21,7 +24,9 @@ class HealthController {
 @Module({
   imports: [
     DatabaseModule,
+    SettingsModule,
     MessagingModule,
+    AlertsModule,
     NotificationsModule,
     AuthModule,
     CatalogModule,
@@ -29,6 +34,7 @@ class HealthController {
     AccountModule,
     OrdersModule,
     AdminModule,
+    RiderModule,
   ],
   controllers: [HealthController],
 })

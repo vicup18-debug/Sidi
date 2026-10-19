@@ -26,6 +26,7 @@ export const DELIVERY_AREAS: Record<string, Record<string, LatLng>> = {
   },
   Kaduna: {
     Barnawa: { latitude: 10.48, longitude: 7.44 },
+    "Kabala Costain": { latitude: 10.497, longitude: 7.418 },
     "Kaduna Central": { latitude: 10.515, longitude: 7.435 },
     Kawo: { latitude: 10.565, longitude: 7.44 },
     Malali: { latitude: 10.545, longitude: 7.43 },

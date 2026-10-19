@@ -1,10 +1,12 @@
 import { Global, Injectable, Logger, Module, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { and, asc, eq, inArray, lt } from "drizzle-orm";
-import { displayPhone, formatNaira, nairaToKobo } from "@sidi/shared";
+import { displayPhone, formatNaira, nairaToKobo, type CustomerMessageStep } from "@sidi/shared";
 import { InjectDb } from "../db/database.module";
 import type { Database, DbOrTx } from "../db/client";
 import { branches, deliveries, notifications, orders, riders, users } from "../db/schema";
 import { MessagingService } from "../messaging/messaging.service";
+import { SettingsService } from "../settings/settings.service";
+import { branchLabel } from "../checkout/branches";
 
 export type OrderEvent =
   | "order_placed"
@@ -13,7 +15,20 @@ export type OrderEvent =
   | "ready_for_pickup"
   | "dispatched"
   | "delivered"
+  | "refund_sent"
   | "cancelled";
+
+/** Settings > Notifications "Messages to customers": which row each update belongs to. */
+const STEP: Record<OrderEvent, CustomerMessageStep> = {
+  order_placed: "order_confirmed",
+  payment_confirmed: "order_confirmed",
+  packed: "ready",
+  ready_for_pickup: "ready",
+  dispatched: "handed_to_rider",
+  delivered: "delivered",
+  refund_sent: "refund_sent",
+  cancelled: "cancelled",
+};
 
 const MAX_ATTEMPTS = 5;
 
@@ -31,6 +46,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly messaging: MessagingService,
+    private readonly settings: SettingsService,
   ) {}
 
   onModuleInit() {
@@ -57,15 +73,18 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Queues the update on each channel the shopper has switched on. */
+  /**
+   * Queues the update on each channel the store uses for that step (Settings > Notifications)
+   * and the shopper hasn't switched off (Account > Notifications).
+   */
   async queue(tx: DbOrTx, input: { userId: string; orderId: string; event: OrderEvent }): Promise<void> {
     const [user] = await tx.select().from(users).where(eq(users.id, input.userId));
     if (!user) return;
+    const store = (await this.settings.get()).messages[STEP[input.event]];
     const channels: string[] = [];
-    if (user.notifySms && user.phone) channels.push("sms");
-    if (user.notifyWhatsapp && user.phone) channels.push("whatsapp");
-    // Email is for receipts: the confirmation of a paid order.
-    if (user.notifyEmail && user.email && input.event === "payment_confirmed") channels.push("email");
+    if (store.sms && user.notifySms && user.phone) channels.push("sms");
+    if (store.whatsapp && user.notifyWhatsapp && user.phone) channels.push("whatsapp");
+    if (store.email && user.notifyEmail && user.email) channels.push("email");
     if (channels.length === 0) return;
     await tx
       .insert(notifications)
@@ -151,7 +170,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         };
       case "ready_for_pickup": {
         const [branch] = await this.db.select().from(branches).where(eq(branches.id, order.branchId));
-        const where = branch ? [branch.name, branch.area, branch.city].filter(Boolean).join(", ") : "the store";
+        const where = branch ? branchLabel(branch) : "the store";
         return {
           subject: `Order ${n} is ready for pickup`,
           text: `Sidi and Sons: order ${n} is ready for pickup at ${where}. Bring your order number.`,
@@ -159,10 +178,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       }
       case "dispatched": {
         const [rider] = await this.db
-          .select({ name: users.fullName, phone: riders.phone })
+          .select({ name: riders.fullName, phone: riders.phone })
           .from(deliveries)
           .innerJoin(riders, eq(riders.id, deliveries.riderId))
-          .innerJoin(users, eq(users.id, riders.userId))
           .where(eq(deliveries.orderId, order.id));
         const who = rider ? ` with ${rider.name.split(" ")[0]} (${displayPhone(rider.phone)})` : "";
         return { subject: `Order ${n} is on the way`, text: `Sidi and Sons: order ${n} is on the way${who}.` };
@@ -172,11 +190,24 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           subject: `Order ${n} was ${order.fulfillmentType === "pickup" ? "collected" : "delivered"}`,
           text: `Sidi and Sons: order ${n} was ${order.fulfillmentType === "pickup" ? "collected" : "delivered"}. Thank you for shopping with us.`,
         };
-      case "cancelled":
+      case "refund_sent": {
+        const amount = formatNaira(nairaToKobo(order.refundedAmount));
+        return {
+          subject: `Refund of ${amount} for order ${n}`,
+          text: `Sidi and Sons: we've refunded ${amount} for order ${n}, for items that weighed less or weren't available. It usually shows within 3 to 5 working days.`,
+        };
+      }
+      case "cancelled": {
+        const note = order.cancelNote ? ` ${order.cancelNote.replace(/\.?$/, ".")}` : "";
+        const refund =
+          order.paymentMethod === "pay_on_delivery"
+            ? ""
+            : " Any payment taken will be refunded to you within 5 working days.";
         return {
           subject: `Order ${n} was cancelled`,
-          text: `Sidi and Sons: order ${n} was cancelled. Any payment taken will be refunded to you within 5 working days.`,
+          text: `Sidi and Sons: order ${n} was cancelled.${note}${refund}`,
         };
+      }
       default:
         return null;
     }

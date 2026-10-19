@@ -27,7 +27,8 @@ jobs:
       AUTH_SECRET: ci-only-secret-not-for-production
       SEED_STAFF_EMAIL: manager@sidiandsons.example
       SEED_STAFF_PASSWORD: ci-manager-password
-      ADMIN_API_KEY: ci-admin-key
+      # The stock feed key the admin tests push with.
+      STOCK_FEED_KEY: ci-feed-key
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -42,7 +43,7 @@ jobs:
       - run: pnpm test
       - name: Migrate and seed
         run: pnpm db:migrate && pnpm db:seed
-      - name: API smoke test and payments (against a fake Paystack)
+      - name: API, payments, admin and rider tests (against a fake Paystack)
         env:
           PAYSTACK_SECRET_KEY: sk_test_fake
           PAYSTACK_BASE_URL: http://localhost:4010

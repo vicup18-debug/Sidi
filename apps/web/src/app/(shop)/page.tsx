@@ -1,5 +1,6 @@
 import { ActiveOrderBanner } from "@/components/home/ActiveOrderBanner";
 import { CategoryTiles } from "@/components/home/CategoryTiles";
+import { CouponsRow } from "@/components/home/CouponsRow";
 import { PromoTiles } from "@/components/home/PromoTiles";
 import { Welcome } from "@/components/home/Welcome";
 import { ProductSection } from "@/components/product/ProductGrid";
@@ -39,11 +40,13 @@ export default async function HomePage() {
           </div>
           {active?.order && <ActiveOrderBanner order={active.order} />}
           <PromoTiles />
+          {feed && <CouponsRow coupons={feed.coupons} />}
         </>
       ) : (
         <>
           <Welcome />
           {feed && <CategoryTiles categories={feed.categories} />}
+          {feed && <CouponsRow coupons={feed.coupons} />}
         </>
       )}
 
